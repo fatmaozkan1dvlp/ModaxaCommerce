@@ -11,11 +11,17 @@ namespace Modaxa.Infrastructure.Persistence.Configurations
     : IEntityTypeConfiguration<Product>
     {
         public void Configure(
-            EntityTypeBuilder<Product> builder)
+        EntityTypeBuilder<Product> builder)
         {
             builder.ToTable("Products");
 
             builder.HasKey(x => x.Id);
+
+            builder.HasAlternateKey(x => new
+            {
+                x.WorkspaceId,
+                x.Id
+            });
 
             builder.Property(x => x.Name)
                 .IsRequired()
@@ -62,7 +68,14 @@ namespace Modaxa.Infrastructure.Persistence.Configurations
             builder.Property(x => x.ShippingPayer)
                 .HasMaxLength(50);
 
-            builder.HasIndex(x => x.ShopierProductId)
+            builder.Property(x => x.WorkspaceId)
+                .IsRequired();
+
+            builder.HasIndex(x => new
+            {
+                x.WorkspaceId,
+                x.ShopierProductId
+            })
                 .IsUnique()
                 .HasFilter("[ShopierProductId] IS NOT NULL");
 
@@ -72,13 +85,39 @@ namespace Modaxa.Infrastructure.Persistence.Configurations
 
             builder.HasOne(x => x.Category)
                 .WithMany(x => x.Products)
-                .HasForeignKey(x => x.CategoryId)
-                .OnDelete(DeleteBehavior.SetNull);
+                .HasForeignKey(x => new
+                {
+                    x.WorkspaceId,
+                    x.CategoryId
+                })
+                .HasPrincipalKey(x => new
+                {
+                    x.WorkspaceId,
+                    x.Id
+                })
+                .OnDelete(DeleteBehavior.NoAction);
 
             builder.HasMany(x => x.Images)
                 .WithOne(x => x.Product)
                 .HasForeignKey(x => x.ProductId)
                 .OnDelete(DeleteBehavior.Cascade);
+
+            builder.HasOne(x => x.Workspace)
+                .WithMany(x => x.Products)
+                .HasForeignKey(x => x.WorkspaceId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            builder.HasIndex(x => new
+            {
+                x.WorkspaceId,
+                x.Status
+            });
+
+            builder.HasIndex(x => new
+            {
+                x.WorkspaceId,
+                x.SKU
+            });
         }
     }
 }

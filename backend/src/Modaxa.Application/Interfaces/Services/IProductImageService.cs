@@ -7,26 +7,36 @@ namespace Modaxa.Application.Interfaces.Services
 {
     public interface IProductImageService
     {
-        Task<IReadOnlyList<ProductImageDto>?> GetAllAsync(
-            Guid productId,
-            CancellationToken cancellationToken = default);
+        Task<IReadOnlyList<ProductImageDto>> GetAllAsync(
+        Guid workspaceId,
+        Guid userId,
+        Guid productId,
+        CancellationToken cancellationToken = default);
 
-        Task<ProductImageDto?> AddAsync(
+        Task<ProductImageDto> AddAsync(
+            Guid workspaceId,
+            Guid userId,
             Guid productId,
-            AddProductImageDto dto,
+            string remoteUrl,
             CancellationToken cancellationToken = default);
 
         Task<bool> DeleteAsync(
+            Guid workspaceId,
+            Guid userId,
             Guid productId,
             Guid imageId,
             CancellationToken cancellationToken = default);
 
         Task<bool> SetMainImageAsync(
+            Guid workspaceId,
+            Guid userId,
             Guid productId,
             Guid imageId,
             CancellationToken cancellationToken = default);
 
         Task<bool> ReorderAsync(
+            Guid workspaceId,
+            Guid userId,
             Guid productId,
             IReadOnlyList<Guid> imageIds,
             CancellationToken cancellationToken = default);

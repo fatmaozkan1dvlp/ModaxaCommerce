@@ -11,7 +11,7 @@ namespace Modaxa.Infrastructure.Persistence.Configurations
     : IEntityTypeConfiguration<ProductCategory>
     {
         public void Configure(
-            EntityTypeBuilder<ProductCategory> builder)
+        EntityTypeBuilder<ProductCategory> builder)
         {
             builder.ToTable("ProductCategories");
 
@@ -21,15 +21,36 @@ namespace Modaxa.Infrastructure.Persistence.Configurations
                 x.CategoryId
             });
 
+            builder.Property(x => x.WorkspaceId)
+                .IsRequired();
+
             builder.HasOne(x => x.Product)
                 .WithMany(x => x.ProductCategories)
-                .HasForeignKey(x => x.ProductId)
+                .HasForeignKey(x => new
+                {
+                    x.WorkspaceId,
+                    x.ProductId
+                })
+                .HasPrincipalKey(x => new
+                {
+                    x.WorkspaceId,
+                    x.Id
+                })
                 .OnDelete(DeleteBehavior.Cascade);
 
             builder.HasOne(x => x.Category)
                 .WithMany(x => x.ProductCategories)
-                .HasForeignKey(x => x.CategoryId)
-                .OnDelete(DeleteBehavior.Cascade);
+                .HasForeignKey(x => new
+                {
+                    x.WorkspaceId,
+                    x.CategoryId
+                })
+                .HasPrincipalKey(x => new
+                {
+                    x.WorkspaceId,
+                    x.Id
+                })
+                .OnDelete(DeleteBehavior.NoAction);
         }
     }
 }

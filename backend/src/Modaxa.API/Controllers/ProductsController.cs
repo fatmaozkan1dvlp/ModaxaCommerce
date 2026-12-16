@@ -1,42 +1,57 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 using Modaxa.Application.DTOs.Products;
-using Modaxa.Application.Interface.Services;
 using Modaxa.Application.Interfaces.Services;
+using System.Security.Claims;
 
 namespace Modaxa.API.Controllers
 {
     [ApiController]
-    [Route("api/[controller]")]
+    [Authorize]
+    [Route("api/workspaces/{workspaceId:guid}/products")]
     public class ProductsController : ControllerBase
     {
         private readonly IProductService _productService;
-        private readonly IProductPublishService _publishService;
+        private readonly IProductPublishService _productPublishService;
 
         public ProductsController(
             IProductService productService,
-            IProductPublishService publishService)
+            IProductPublishService productPublishService)
         {
             _productService = productService;
-            _publishService = publishService;
+            _productPublishService = productPublishService;
         }
 
         [HttpGet]
         public async Task<IActionResult> GetAll(
+            Guid workspaceId,
             CancellationToken cancellationToken)
         {
-            var products = await _productService
-                .GetAllAsync(cancellationToken);
+            if (!TryGetUserId(out var userId))
+                return Unauthorized();
+
+            var products = await _productService.GetAllAsync(
+                workspaceId,
+                userId,
+                cancellationToken);
 
             return Ok(products);
         }
 
         [HttpGet("{id:guid}")]
         public async Task<IActionResult> GetById(
+            Guid workspaceId,
             Guid id,
             CancellationToken cancellationToken)
         {
-            var product = await _productService
-                .GetByIdAsync(id, cancellationToken);
+            if (!TryGetUserId(out var userId))
+                return Unauthorized();
+
+            var product = await _productService.GetByIdAsync(
+                workspaceId,
+                userId,
+                id,
+                cancellationToken);
 
             return product is null
                 ? NotFound()
@@ -45,26 +60,45 @@ namespace Modaxa.API.Controllers
 
         [HttpPost]
         public async Task<IActionResult> Create(
-            CreateProductDto dto,
+            Guid workspaceId,
+            [FromBody] CreateProductDto request,
             CancellationToken cancellationToken)
         {
-            var product = await _productService
-                .CreateAsync(dto, cancellationToken);
+            if (!TryGetUserId(out var userId))
+                return Unauthorized();
+
+            var product = await _productService.CreateAsync(
+                workspaceId,
+                userId,
+                request,
+                cancellationToken);
 
             return CreatedAtAction(
                 nameof(GetById),
-                new { id = product.Id },
+                new
+                {
+                    workspaceId,
+                    id = product.Id
+                },
                 product);
         }
 
         [HttpPut("{id:guid}")]
         public async Task<IActionResult> Update(
+            Guid workspaceId,
             Guid id,
-            UpdateProductDto dto,
+            [FromBody] UpdateProductDto request,
             CancellationToken cancellationToken)
         {
-            var updated = await _productService
-                .UpdateAsync(id, dto, cancellationToken);
+            if (!TryGetUserId(out var userId))
+                return Unauthorized();
+
+            var updated = await _productService.UpdateAsync(
+                workspaceId,
+                userId,
+                id,
+                request,
+                cancellationToken);
 
             return updated
                 ? NoContent()
@@ -73,36 +107,51 @@ namespace Modaxa.API.Controllers
 
         [HttpDelete("{id:guid}")]
         public async Task<IActionResult> Delete(
+            Guid workspaceId,
             Guid id,
             CancellationToken cancellationToken)
         {
-            var deleted = await _productService
-                .DeleteAsync(id, cancellationToken);
+            if (!TryGetUserId(out var userId))
+                return Unauthorized();
+
+            var deleted = await _productService.DeleteAsync(
+                workspaceId,
+                userId,
+                id,
+                cancellationToken);
 
             return deleted
                 ? NoContent()
                 : NotFound();
         }
 
+
         [HttpPost("{id:guid}/publish")]
         public async Task<IActionResult> Publish(
+            Guid workspaceId,
             Guid id,
             CancellationToken cancellationToken)
         {
-            var result = await _publishService
-                .PublishAsync(id, cancellationToken);
+            if (!TryGetUserId(out var userId))
+                return Unauthorized();
 
-            if (result is null)
-            {
-                return NotFound();
-            }
+            var result = await _productPublishService
+                .PublishAsync(
+                    workspaceId,
+                    userId,
+                    id,
+                    cancellationToken);
 
-            if (result.RequiresReview)
-            {
-                return Conflict(result);
-            }
+            return result is null
+                ? NotFound()
+                : Ok(result);
+        }
 
-            return Ok(result);
+        private bool TryGetUserId(out Guid userId)
+        {
+            return Guid.TryParse(
+                User.FindFirstValue("sub"),
+                out userId);
         }
     }
 }

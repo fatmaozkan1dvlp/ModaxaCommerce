@@ -1,13 +1,11 @@
-﻿using Modaxa.Application.DTOs.Products;
-using Modaxa.Application.Interface.Repositories;
-using Modaxa.Application.Interface.Services;
+﻿using System.ComponentModel.DataAnnotations;
+using Modaxa.Application.DTOs.Products;
+using Modaxa.Application.Interfaces.Repositories;
+using Modaxa.Application.Interfaces.Services;
+using Modaxa.Application.Interfaces.Authorization;
 using Modaxa.Domain.Entities;
 using Modaxa.Domain.Enums;
 using Modaxa.Domain.Exceptions;
-using System;
-using System.Collections.Generic;
-using System.ComponentModel.DataAnnotations;
-using System.Text;
 
 namespace Modaxa.Application.Services
 {
@@ -15,30 +13,52 @@ namespace Modaxa.Application.Services
     {
         private readonly IProductRepository _productRepository;
         private readonly ICategoryRepository _categoryRepository;
+        private readonly IWorkspaceAuthorizationService _authorization;
 
         public ProductService(
             IProductRepository productRepository,
-            ICategoryRepository categoryRepository)
+            ICategoryRepository categoryRepository,
+            IWorkspaceAuthorizationService authorization)
         {
             _productRepository = productRepository;
             _categoryRepository = categoryRepository;
+            _authorization = authorization;
         }
 
         public async Task<IReadOnlyList<ProductDto>> GetAllAsync(
+            Guid workspaceId,
+            Guid userId,
             CancellationToken cancellationToken = default)
         {
-            var products = await _productRepository
-                .GetAllAsync(cancellationToken);
+            await _authorization.EnsurePermissionAsync(
+                workspaceId,
+                userId,
+                WorkspacePermission.ViewProducts,
+                cancellationToken);
+
+            var products = await _productRepository.GetAllAsync(
+                workspaceId,
+                cancellationToken);
 
             return products.Select(MapToDto).ToList();
         }
 
         public async Task<ProductDto?> GetByIdAsync(
-            Guid id,
+            Guid workspaceId,
+            Guid userId,
+            Guid productId,
             CancellationToken cancellationToken = default)
         {
-            var product = await _productRepository
-                .GetByIdAsync(id, cancellationToken);
+            await _authorization.EnsurePermissionAsync(
+                workspaceId,
+                userId,
+                WorkspacePermission.ViewProducts,
+                cancellationToken);
+
+            var product = await _productRepository.GetByIdAsync(
+                workspaceId,
+                productId,
+                cancellationToken);
 
             return product is null
                 ? null
@@ -46,69 +66,109 @@ namespace Modaxa.Application.Services
         }
 
         public async Task<ProductDto> CreateAsync(
-            CreateProductDto dto,
+            Guid workspaceId,
+            Guid userId,
+            CreateProductDto request,
             CancellationToken cancellationToken = default)
         {
-            ValidateProduct(dto);
+            await _authorization.EnsurePermissionAsync(
+                workspaceId,
+                userId,
+                WorkspacePermission.ManageProducts,
+                cancellationToken);
+
+            ValidateRequest(request);
 
             await ValidateCategoryAsync(
-                dto.CategoryId,
+                workspaceId,
+                request.CategoryId,
                 cancellationToken);
 
             var product = new Product
             {
-                Name = dto.Name.Trim(),
-                Description = dto.Description.Trim(),
-                SKU = dto.SKU?.Trim(),
-                Price = dto.Price,
-                Stock = dto.Stock,
-                Currency = dto.Currency,
-                CategoryId = dto.CategoryId,
-                Status = ProductStatus.Draft
+                WorkspaceId = workspaceId,
+                Name = request.Name.Trim(),
+                Description = request.Description?.Trim()
+                    ?? string.Empty,
+                SKU = NormalizeSku(request.SKU),
+                Price = Math.Round(
+                    request.Price,
+                    2,
+                    MidpointRounding.AwayFromZero),
+                Stock = request.Stock,
+                Currency = request.Currency.Trim().ToUpperInvariant(),
+                CategoryId = request.CategoryId,
+                Status = ProductStatus.Draft,
+                CreatedAt = DateTime.UtcNow
             };
 
             await _productRepository.AddAsync(
+                workspaceId,
                 product,
                 cancellationToken);
 
             await _productRepository.SaveChangesAsync(
                 cancellationToken);
 
-            var savedProduct = await _productRepository
-                .GetByIdAsync(product.Id, cancellationToken);
+            var createdProduct = await _productRepository.GetByIdAsync(
+                workspaceId,
+                product.Id,
+                cancellationToken);
 
-            return MapToDto(savedProduct ?? product);
+            return MapToDto(createdProduct ?? product);
         }
 
         public async Task<bool> UpdateAsync(
-            Guid id,
-            UpdateProductDto dto,
+            Guid workspaceId,
+            Guid userId,
+            Guid productId,
+            UpdateProductDto request,
             CancellationToken cancellationToken = default)
         {
-            var product = await _productRepository
-                .GetByIdAsync(id, cancellationToken);
+            await _authorization.EnsurePermissionAsync(
+                workspaceId,
+                userId,
+                WorkspacePermission.ManageProducts,
+                cancellationToken);
+
+            var product = await _productRepository.GetByIdAsync(
+                workspaceId,
+                productId,
+                cancellationToken);
 
             if (product is null)
                 return false;
 
             EnsureEditable(product);
 
-            ValidateProduct(dto);
+            ValidateRequest(request);
 
             await ValidateCategoryAsync(
-                dto.CategoryId,
+                workspaceId,
+                request.CategoryId,
                 cancellationToken);
 
-            product.Name = dto.Name.Trim();
-            product.Description = dto.Description.Trim();
-            product.SKU = dto.SKU?.Trim();
-            product.Price = dto.Price;
-            product.Stock = dto.Stock;
-            product.Currency = dto.Currency;
-            product.CategoryId = dto.CategoryId;
-            product.UpdatedAt = DateTime.UtcNow;
+            product.Name = request.Name.Trim();
 
-            _productRepository.Update(product);
+            product.Description = request.Description?.Trim()
+                ?? string.Empty;
+
+            product.SKU = NormalizeSku(request.SKU);
+
+            product.Price = Math.Round(
+                request.Price,
+                2,
+                MidpointRounding.AwayFromZero);
+
+            product.Stock = request.Stock;
+
+            product.Currency = request.Currency
+                .Trim()
+                .ToUpperInvariant();
+
+            product.CategoryId = request.CategoryId;
+
+            product.UpdatedAt = DateTime.UtcNow;
 
             await _productRepository.SaveChangesAsync(
                 cancellationToken);
@@ -117,22 +177,32 @@ namespace Modaxa.Application.Services
         }
 
         public async Task<bool> DeleteAsync(
-            Guid id,
+            Guid workspaceId,
+            Guid userId,
+            Guid productId,
             CancellationToken cancellationToken = default)
         {
-            var product = await _productRepository
-                .GetByIdAsync(id, cancellationToken);
+            await _authorization.EnsurePermissionAsync(
+                workspaceId,
+                userId,
+                WorkspacePermission.ManageProducts,
+                cancellationToken);
+
+            var product = await _productRepository.GetByIdAsync(
+                workspaceId,
+                productId,
+                cancellationToken);
 
             if (product is null)
                 return false;
 
             EnsureEditable(product);
 
-            if (product.ShopierProductId is not null ||
-                product.Status == ProductStatus.Published)
+            if (product.Status == ProductStatus.Published ||
+                !string.IsNullOrWhiteSpace(product.ShopierProductId))
             {
                 throw new BusinessRuleException(
-                    "Published products cannot be deleted.");
+                    "Published products cannot be deleted locally.");
             }
 
             _productRepository.Delete(product);
@@ -143,48 +213,8 @@ namespace Modaxa.Application.Services
             return true;
         }
 
-        private static void ValidateProduct(
-            CreateProductDto dto)
-        {
-            var results = new List<ValidationResult>();
-
-            var isValid = Validator.TryValidateObject(
-                dto,
-                new ValidationContext(dto),
-                results,
-                validateAllProperties: true);
-
-            if (!isValid)
-            {
-                throw new BusinessRuleException(
-                    string.Join("; ",
-                        results.Select(x => x.ErrorMessage)));
-            }
-
-            if (decimal.Round(dto.Price, 2) != dto.Price)
-            {
-                throw new BusinessRuleException(
-                    "Price cannot have more than two decimal places.");
-            }
-
-            if (dto.Description is null)
-            {
-                throw new BusinessRuleException(
-                    "Description cannot be null.");
-            }
-        }
-
-        private static void EnsureEditable(Product product)
-        {
-            if (product.Status is ProductStatus.Pending
-                or ProductStatus.Publishing)
-            {
-                throw new BusinessRuleException(
-                    "Products waiting for publication or being published cannot be modified.");
-            }
-        }
-
         private async Task ValidateCategoryAsync(
+            Guid workspaceId,
             Guid? categoryId,
             CancellationToken cancellationToken)
         {
@@ -192,13 +222,57 @@ namespace Modaxa.Application.Services
                 return;
 
             var exists = await _categoryRepository.ExistsAsync(
+                workspaceId,
                 categoryId.Value,
                 cancellationToken);
 
             if (!exists)
             {
                 throw new BusinessRuleException(
-                    "Selected category does not exist.");
+                    "Invalid category.");
+            }
+        }
+
+        private static void EnsureEditable(Product product)
+        {
+            if (product.Status == ProductStatus.Pending ||
+                product.Status == ProductStatus.Publishing)
+            {
+                throw new BusinessRuleException(
+                    "Product cannot be modified during publishing.");
+            }
+
+            if (product.Status == ProductStatus.Published ||
+                !string.IsNullOrWhiteSpace(product.ShopierProductId))
+            {
+                throw new BusinessRuleException(
+                    "Published products cannot be modified locally.");
+            }
+        }
+
+        private static string? NormalizeSku(string? sku)
+        {
+            return string.IsNullOrWhiteSpace(sku)
+                ? null
+                : sku.Trim();
+        }
+
+        private static void ValidateRequest(object request)
+        {
+            var results = new List<ValidationResult>();
+
+            var isValid = Validator.TryValidateObject(
+                request,
+                new ValidationContext(request),
+                results,
+                validateAllProperties: true);
+
+            if (!isValid)
+            {
+                throw new BusinessRuleException(
+                    string.Join(
+                        " ",
+                        results.Select(x => x.ErrorMessage)));
             }
         }
 

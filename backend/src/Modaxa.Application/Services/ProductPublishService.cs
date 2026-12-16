@@ -1,8 +1,9 @@
 ﻿using Modaxa.Application.DTOs.Products;
 using Modaxa.Application.DTOs.Shopier;
-using Modaxa.Application.Interface.Repositories;
+using Modaxa.Application.Interfaces.Repositories;
 using Modaxa.Application.Interfaces.Integrations;
 using Modaxa.Application.Interfaces.Services;
+using Modaxa.Application.Interfaces.Authorization;
 using Modaxa.Domain.Entities;
 using Modaxa.Domain.Enums;
 using Modaxa.Domain.Exceptions;
@@ -16,20 +17,25 @@ namespace Modaxa.Application.Services
     {
         private readonly IProductRepository _productRepository;
         private readonly IShopierClient _shopierClient;
+        private readonly ILegacyShopierAccessService _shopierAccess;
 
-        // Tek API instance icin yayinlama kilidi
         private static readonly SemaphoreSlim PublishLock =
             new(1, 1);
 
         public ProductPublishService(
             IProductRepository productRepository,
-            IShopierClient shopierClient)
+            IShopierClient shopierClient,
+            ILegacyShopierAccessService shopierAccess)
         {
             _productRepository = productRepository;
             _shopierClient = shopierClient;
+            _shopierAccess = shopierAccess;
         }
 
+
         public async Task<ProductPublishResultDto?> PublishAsync(
+            Guid workspaceId,
+            Guid userId,
             Guid productId,
             CancellationToken cancellationToken = default)
         {
@@ -37,7 +43,13 @@ namespace Modaxa.Application.Services
 
             try
             {
+                await _shopierAccess.EnsureAccessAsync(
+                    workspaceId,
+                    userId,
+                    cancellationToken);
+
                 return await PublishInternalAsync(
+                    workspaceId,
                     productId,
                     cancellationToken);
             }
@@ -47,13 +59,18 @@ namespace Modaxa.Application.Services
             }
         }
 
+
         private async Task<ProductPublishResultDto?>
             PublishInternalAsync(
-                Guid productId,
-                CancellationToken cancellationToken)
+            Guid workspaceId,
+            Guid productId,
+            CancellationToken cancellationToken)
         {
             var product = await _productRepository
-                .GetByIdAsync(productId, cancellationToken);
+                .GetByIdAsync(
+                    workspaceId,
+                    productId,
+                    cancellationToken);
 
             if (product is null)
             {

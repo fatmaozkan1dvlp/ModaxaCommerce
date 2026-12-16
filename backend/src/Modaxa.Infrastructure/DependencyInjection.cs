@@ -1,13 +1,23 @@
 ﻿
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
-using Modaxa.Application.Interface.Repositories;
+using Modaxa.Application.Interfaces.Repositories;
+using Modaxa.Application.Interfaces.Authentication;
+using Modaxa.Application.Interfaces.Email;
 using Modaxa.Application.Interfaces.Integrations;
+using Modaxa.Application.Interfaces.Services;
+using Modaxa.Application.Interfaces.Authorization;
+using Modaxa.Infrastructure.Authorization;
+using Modaxa.Infrastructure.Services;
+using Modaxa.Infrastructure.Identity;
 using Modaxa.Infrastructure.Integrations.Shopier;
 using Modaxa.Infrastructure.Persistence;
-using Modaxa.Infrastructure.Repositories;
+using Modaxa.Infrastructure.Persistence.Repositories;
+using Modaxa.Infrastructure.Services.Email;
 using System.Net.Http.Headers;
 
 namespace Modaxa.Infrastructure;
@@ -29,14 +39,68 @@ public static class DependencyInjection
         {
             options.UseSqlServer(connectionString);
         });
+        services.AddDataProtection();
+        // ASP.NET Core Identity
+        services.AddIdentityCore<ApplicationUser>(options =>
+        {
+            // Password settings
+            options.Password.RequiredLength = 8;
+            options.Password.RequireDigit = true;
+            options.Password.RequireLowercase = true;
+            options.Password.RequireUppercase = true;
+            options.Password.RequireNonAlphanumeric = true;
+            options.Password.RequiredUniqueChars = 4;
+
+            // User settings
+            options.User.RequireUniqueEmail = true;
+
+            // Account lockout settings
+            options.Lockout.AllowedForNewUsers = true;
+            options.Lockout.MaxFailedAccessAttempts = 5;
+            options.Lockout.DefaultLockoutTimeSpan =
+                TimeSpan.FromMinutes(15);
+
+            // Sign-in settings
+            options.SignIn.RequireConfirmedEmail = true;
+        })
+        .AddRoles<IdentityRole<Guid>>()
+        .AddEntityFrameworkStores<AppDbContext>()
+        .AddSignInManager()
+        .AddDefaultTokenProviders();
 
         // Repositories
-        services.AddScoped<IProductRepository,
-            ProductRepository>();
+        services.AddScoped<IProductRepository, ProductRepository>();
 
-        services.AddScoped<ICategoryRepository,
-            CategoryRepository>();
+        services.AddScoped<ICategoryRepository, CategoryRepository>();
 
+        services.AddScoped<IAuthService, AuthService>();
+
+        services.AddScoped<ITokenService, JwtTokenService>();
+
+        services.AddScoped<ISessionService, SessionService>();
+
+        services.AddScoped<IEmailService, EmailService>();
+
+        services.AddScoped<ISessionLockService, SessionLockService>();
+
+        services.AddScoped<IWorkspaceRepository, WorkspaceRepository>();
+
+        services.AddScoped<IWorkspaceMemberService, WorkspaceMemberService>();
+
+        services.AddScoped<IWorkspaceAuthorizationService, WorkspaceAuthorizationService>();
+
+        services.AddScoped<ILegacyShopierAccessService, LegacyShopierAccessService>();
+
+
+        services.Configure<AuthOptions>(
+    configuration.GetSection(AuthOptions.SectionName));
+
+        services.Configure<EmailOptions>(
+    configuration.GetSection(EmailOptions.SectionName));
+
+
+        services.Configure<JwtOptions>(
+    configuration.GetSection(JwtOptions.SectionName));
         // Shopier Options
         services.Configure<ShopierOptions>(
             configuration.GetSection(

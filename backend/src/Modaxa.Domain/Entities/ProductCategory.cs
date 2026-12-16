@@ -6,6 +6,8 @@ namespace Modaxa.Domain.Entities
 {
     public class ProductCategory
     {
+        public Guid WorkspaceId { get; set; }
+
         public Guid ProductId { get; set; }
 
         public Product Product { get; set; } = null!;

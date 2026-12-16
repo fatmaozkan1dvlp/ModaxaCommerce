@@ -1,59 +1,76 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using System.Security.Claims;
+using System.ComponentModel.DataAnnotations;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 using Modaxa.Application.DTOs.Products;
 using Modaxa.Application.Interfaces.Services;
 
 namespace Modaxa.API.Controllers
 {
     [ApiController]
-    [Route("api/products/{productId:guid}/images")]
+    [Authorize]
+    [Route("api/workspaces/{workspaceId:guid}/products/{productId:guid}/images")]
     public class ProductImagesController : ControllerBase
     {
-        private readonly IProductImageService _imageService;
+        private readonly IProductImageService _service;
 
         public ProductImagesController(
-            IProductImageService imageService)
+            IProductImageService service)
         {
-            _imageService = imageService;
+            _service = service;
         }
 
         [HttpGet]
         public async Task<IActionResult> GetAll(
+            Guid workspaceId,
             Guid productId,
             CancellationToken cancellationToken)
         {
-            var images = await _imageService
-                .GetAllAsync(productId, cancellationToken);
+            if (!TryGetUserId(out var userId))
+                return Unauthorized();
 
-            return images is null
-                ? NotFound()
-                : Ok(images);
+            var images = await _service.GetAllAsync(
+                workspaceId,
+                userId,
+                productId,
+                cancellationToken);
+
+            return Ok(images);
         }
 
         [HttpPost]
         public async Task<IActionResult> Add(
+            Guid workspaceId,
             Guid productId,
-            AddProductImageDto dto,
+            [FromBody] AddImageRequest request,
             CancellationToken cancellationToken)
         {
-            var image = await _imageService.AddAsync(
+            if (!TryGetUserId(out var userId))
+                return Unauthorized();
+
+            var image = await _service.AddAsync(
+                workspaceId,
+                userId,
                 productId,
-                dto,
+                request.RemoteUrl,
                 cancellationToken);
 
-            return image is null
-                ? NotFound()
-                : StatusCode(
-                    StatusCodes.Status201Created,
-                    image);
+            return StatusCode(201, image);
         }
 
         [HttpDelete("{imageId:guid}")]
         public async Task<IActionResult> Delete(
+            Guid workspaceId,
             Guid productId,
             Guid imageId,
             CancellationToken cancellationToken)
         {
-            var deleted = await _imageService.DeleteAsync(
+            if (!TryGetUserId(out var userId))
+                return Unauthorized();
+
+            var deleted = await _service.DeleteAsync(
+                workspaceId,
+                userId,
                 productId,
                 imageId,
                 cancellationToken);
@@ -65,15 +82,20 @@ namespace Modaxa.API.Controllers
 
         [HttpPut("{imageId:guid}/main")]
         public async Task<IActionResult> SetMainImage(
+            Guid workspaceId,
             Guid productId,
             Guid imageId,
             CancellationToken cancellationToken)
         {
-            var updated = await _imageService
-                .SetMainImageAsync(
-                    productId,
-                    imageId,
-                    cancellationToken);
+            if (!TryGetUserId(out var userId))
+                return Unauthorized();
+
+            var updated = await _service.SetMainImageAsync(
+                workspaceId,
+                userId,
+                productId,
+                imageId,
+                cancellationToken);
 
             return updated
                 ? NoContent()
@@ -82,11 +104,17 @@ namespace Modaxa.API.Controllers
 
         [HttpPut("reorder")]
         public async Task<IActionResult> Reorder(
+            Guid workspaceId,
             Guid productId,
             [FromBody] List<Guid> imageIds,
             CancellationToken cancellationToken)
         {
-            var updated = await _imageService.ReorderAsync(
+            if (!TryGetUserId(out var userId))
+                return Unauthorized();
+
+            var updated = await _service.ReorderAsync(
+                workspaceId,
+                userId,
                 productId,
                 imageIds,
                 cancellationToken);
@@ -94,6 +122,20 @@ namespace Modaxa.API.Controllers
             return updated
                 ? NoContent()
                 : NotFound();
+        }
+
+        private bool TryGetUserId(out Guid userId)
+        {
+            return Guid.TryParse(
+                User.FindFirstValue("sub"),
+                out userId);
+        }
+
+        public class AddImageRequest
+        {
+            [Required]
+            [StringLength(2048)]
+            public string RemoteUrl { get; set; } = string.Empty;
         }
     }
 }

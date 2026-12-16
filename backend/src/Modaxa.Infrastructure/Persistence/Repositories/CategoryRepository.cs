@@ -1,12 +1,13 @@
 ﻿using Microsoft.EntityFrameworkCore;
-using Modaxa.Application.Interface.Repositories;
+using Modaxa.Application.Interfaces.Repositories;
 using Modaxa.Domain.Entities;
+using Modaxa.Domain.Exceptions;
 using Modaxa.Infrastructure.Persistence;
 using System;
 using System.Collections.Generic;
 using System.Text;
 
-namespace Modaxa.Infrastructure.Repositories
+namespace Modaxa.Infrastructure.Persistence.Repositories
 {
     public class CategoryRepository : ICategoryRepository
     {
@@ -17,19 +18,24 @@ namespace Modaxa.Infrastructure.Repositories
             _context = context;
         }
 
-        public async Task<bool> ExistsAsync(
-            Guid id,
+        public Task<bool> ExistsAsync(
+            Guid workspaceId,
+            Guid categoryId,
             CancellationToken cancellationToken = default)
         {
-            return await _context.Categories
-                .AnyAsync(x => x.Id == id, cancellationToken);
+            return _context.Categories.AnyAsync(x =>
+                x.Id == categoryId &&
+                x.WorkspaceId == workspaceId,
+                cancellationToken);
         }
 
         public async Task<IReadOnlyList<Category>> GetAllAsync(
+            Guid workspaceId,
             CancellationToken cancellationToken = default)
         {
             return await _context.Categories
                 .AsNoTracking()
+                .Where(x => x.WorkspaceId == workspaceId)
                 .OrderBy(x => x.Placement)
                 .ThenBy(x => x.Name)
                 .ToListAsync(cancellationToken);
@@ -37,17 +43,36 @@ namespace Modaxa.Infrastructure.Repositories
 
         public async Task<IReadOnlyList<Category>>
             GetShopierCategoriesAsync(
+                Guid workspaceId,
                 CancellationToken cancellationToken = default)
         {
             return await _context.Categories
-                .Where(x => x.ShopierCategoryId != null)
+                .Where(x =>
+                    x.WorkspaceId == workspaceId &&
+                    x.ShopierCategoryId != null)
                 .ToListAsync(cancellationToken);
         }
 
         public async Task AddAsync(
+            Guid workspaceId,
             Category category,
             CancellationToken cancellationToken = default)
         {
+            if (workspaceId == Guid.Empty)
+            {
+                throw new BusinessRuleException(
+                    "Workspace ID is required.");
+            }
+
+            if (category.WorkspaceId != Guid.Empty &&
+                category.WorkspaceId != workspaceId)
+            {
+                throw new BusinessRuleException(
+                    "Invalid category workspace.");
+            }
+
+            category.WorkspaceId = workspaceId;
+
             await _context.Categories.AddAsync(
                 category,
                 cancellationToken);

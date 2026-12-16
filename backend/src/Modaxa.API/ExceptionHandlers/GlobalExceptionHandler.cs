@@ -1,6 +1,10 @@
-﻿using Microsoft.AspNetCore.Diagnostics;
+﻿
+using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
 using Modaxa.Domain.Exceptions;
+using Modaxa.Application.Exceptions;
 
 namespace Modaxa.API.ExceptionHandlers
 {
@@ -19,47 +23,93 @@ namespace Modaxa.API.ExceptionHandlers
             Exception exception,
             CancellationToken cancellationToken)
         {
-            var statusCode = exception switch
+            var (statusCode, title, detail) = exception switch
             {
-                BusinessRuleException =>
+                SessionLockException => (
+                    StatusCodes.Status503ServiceUnavailable,
+                    "Session temporarily unavailable",
+                    "Another session operation is in progress."
+                ),
+
+                SqlException { Number: 1205 } => (
+                    StatusCodes.Status503ServiceUnavailable,
+                    "Database temporarily unavailable",
+                    "A concurrent database operation failed."
+                ),
+
+                DbUpdateException
+                {
+                    InnerException: SqlException { Number: 1205 }
+                } => (
+                    StatusCodes.Status503ServiceUnavailable,
+                    "Database temporarily unavailable",
+                    "A concurrent database operation failed."
+                ),
+
+                DbUpdateConcurrencyException => (
+                    StatusCodes.Status409Conflict,
+                    "Concurrency conflict",
+                    "The resource was modified by another operation."
+                ),
+
+                BusinessRuleException => (
                     StatusCodes.Status400BadRequest,
+                    "Business rule violation",
+                    exception.Message
+                ),
 
-                HttpRequestException =>
+                HttpRequestException => (
                     StatusCodes.Status502BadGateway,
+                    "External API error",
+                    "Shopier API request failed."
+                ),
 
-                _ => StatusCodes.Status500InternalServerError
+                KeyNotFoundException => (
+                    404,
+                    "Resource not found",
+                    "The requested resource could not be found."),
+
+                UnauthorizedAccessException => (
+                    403,
+                    "Forbidden",
+                    "Insufficient permissions."),
+
+                _ => (
+                    StatusCodes.Status500InternalServerError,
+                    "Internal server error",
+                    "An unexpected error occurred."
+                )
             };
 
-            if (statusCode >= 500)
+            if (statusCode ==
+                StatusCodes.Status500InternalServerError)
             {
                 _logger.LogError(
                     exception,
                     "An unexpected error occurred.");
             }
+            else if (statusCode >= 500)
+            {
+                _logger.LogWarning(
+                    exception,
+                    "Service operation failed. Status: {StatusCode}",
+                    statusCode);
+            }
             else
             {
                 _logger.LogWarning(
-                    "Business rule violation: {Message}",
-                    exception.Message);
+                    "Request failed. Status: {StatusCode}, Title: {Title}",
+                    statusCode,
+                    title);
             }
 
             var problemDetails = new ProblemDetails
             {
                 Status = statusCode,
 
-                Title = statusCode switch
-                {
-                    400 => "Business rule violation",
-                    502 => "External API error",
-                    _ => "Internal server error"
-                },
+                Title = title,
 
-                Detail = statusCode switch
-                {
-                    400 => exception.Message,
-                    502 => "Shopier API request failed.",
-                    _ => "An unexpected error occurred."
-                },
+                Detail = detail,
 
                 Instance = httpContext.Request.Path
             };

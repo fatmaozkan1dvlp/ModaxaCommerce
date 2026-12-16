@@ -1,5 +1,6 @@
 ﻿using Modaxa.Application.DTOs.Products;
-using Modaxa.Application.Interface.Repositories;
+using Modaxa.Application.Interfaces.Authorization;
+using Modaxa.Application.Interfaces.Repositories;
 using Modaxa.Application.Interfaces.Services;
 using Modaxa.Domain.Entities;
 using Modaxa.Domain.Enums;
@@ -12,31 +13,38 @@ namespace Modaxa.Application.Services
 {
     public class ProductImageService : IProductImageService
     {
-        private readonly IProductRepository _productRepository;
+        private readonly IProductRepository _repository;
+        private readonly IWorkspaceAuthorizationService _authorization;
 
-        private const int MaxImageCount = 5;
+        private const int MaxImages = 5;
 
         private static readonly SemaphoreSlim ImageLock =
             new(1, 1);
 
         public ProductImageService(
-            IProductRepository productRepository)
+            IProductRepository repository,
+            IWorkspaceAuthorizationService authorization)
         {
-            _productRepository = productRepository;
+            _repository = repository;
+            _authorization = authorization;
         }
 
-        // FOTOGRAFLARI LISTELE
-
-        public async Task<IReadOnlyList<ProductImageDto>?>
-            GetAllAsync(
-                Guid productId,
-                CancellationToken cancellationToken = default)
+        public async Task<IReadOnlyList<ProductImageDto>> GetAllAsync(
+            Guid workspaceId,
+            Guid userId,
+            Guid productId,
+            CancellationToken cancellationToken = default)
         {
-            var product = await _productRepository
-                .GetByIdAsync(productId, cancellationToken);
+            await _authorization.EnsurePermissionAsync(
+                workspaceId,
+                userId,
+                WorkspacePermission.ViewProducts,
+                cancellationToken);
 
-            if (product is null)
-                return null;
+            var product = await GetProductAsync(
+                workspaceId,
+                productId,
+                cancellationToken);
 
             return product.Images
                 .OrderBy(x => x.DisplayOrder)
@@ -44,85 +52,86 @@ namespace Modaxa.Application.Services
                 .ToList();
         }
 
-        // FOTOGRAF EKLE
-
-        public async Task<ProductImageDto?> AddAsync(
+        public async Task<ProductImageDto> AddAsync(
+            Guid workspaceId,
+            Guid userId,
             Guid productId,
-            AddProductImageDto dto,
+            string remoteUrl,
             CancellationToken cancellationToken = default)
         {
             await ImageLock.WaitAsync(cancellationToken);
 
             try
             {
-                var product = await _productRepository
-                    .GetByIdAsync(productId, cancellationToken);
+                var product = await GetEditableProductAsync(
+                    workspaceId,
+                    userId,
+                    productId,
+                    cancellationToken);
 
-                if (product is null)
-                    return null;
+                remoteUrl = remoteUrl?.Trim() ?? string.Empty;
 
-                EnsureEditable(product);
-
-                if (product.Images.Count >= MaxImageCount)
-                {
-                    throw new BusinessRuleException(
-                        "Product cannot contain more than five images.");
-                }
-
-                var url = dto.RemoteUrl?.Trim();
-
-                if (string.IsNullOrWhiteSpace(url) ||
-                    url.Length > 2048 ||
+                if (remoteUrl.Length > 2048 ||
                     !Uri.TryCreate(
-                        url,
+                        remoteUrl,
                         UriKind.Absolute,
                         out var uri) ||
                     uri.Scheme != Uri.UriSchemeHttps ||
+                    string.IsNullOrWhiteSpace(uri.Host) ||
                     !string.IsNullOrEmpty(uri.UserInfo))
                 {
                     throw new BusinessRuleException(
-                        "Image URL must be a valid HTTPS URL.");
+                        "A valid HTTPS image URL is required.");
+                }
+
+                if (product.Images.Count >= MaxImages)
+                {
+                    throw new BusinessRuleException(
+                        "Maximum image count is 5.");
                 }
 
                 if (product.Images.Any(x =>
                     string.Equals(
                         x.RemoteUrl,
-                        url,
+                        remoteUrl,
                         StringComparison.Ordinal)))
                 {
                     throw new BusinessRuleException(
-                        "This image already exists.");
+                        "Image already exists.");
                 }
 
-                var fileName = Path.GetFileName(
-                    uri.AbsolutePath);
+                var fileName = Path.GetFileName(uri.AbsolutePath);
 
                 if (string.IsNullOrWhiteSpace(fileName) ||
                     fileName.Length > 255)
                 {
-                    fileName = "image";
+                    fileName = $"{Guid.NewGuid():N}.jpg";
                 }
+
+                var displayOrder = product.Images.Count == 0
+                    ? 1
+                    : product.Images.Max(x => x.DisplayOrder) + 1;
 
                 var image = new ProductImage
                 {
+                    Id = Guid.NewGuid(),
                     ProductId = product.Id,
                     FileName = fileName,
-                    FilePath = null,
-                    RemoteUrl = url,
-
-                    DisplayOrder = product.Images.Count == 0
-                        ? 1
-                        : product.Images.Max(
-                            x => x.DisplayOrder) + 1,
-
+                    RemoteUrl = remoteUrl,
+                    DisplayOrder = displayOrder,
                     IsMainImage = !product.Images.Any(
-                        x => x.IsMainImage)
+                        x => x.IsMainImage),
+                    CreatedAt = DateTime.UtcNow
                 };
 
-                await _productRepository.AddImageAsync(image, cancellationToken);
+                await _repository.AddImageAsync(
+                    workspaceId,
+                    image,
+                    cancellationToken);
+
                 product.UpdatedAt = DateTime.UtcNow;
 
-                await _productRepository.SaveChangesAsync(
+                await _repository.SaveChangesAsync(
                     cancellationToken);
 
                 return MapToDto(image);
@@ -133,9 +142,9 @@ namespace Modaxa.Application.Services
             }
         }
 
-        // FOTOGRAF SIL
-
         public async Task<bool> DeleteAsync(
+            Guid workspaceId,
+            Guid userId,
             Guid productId,
             Guid imageId,
             CancellationToken cancellationToken = default)
@@ -144,16 +153,14 @@ namespace Modaxa.Application.Services
 
             try
             {
-                var product = await _productRepository
-                    .GetByIdAsync(productId, cancellationToken);
-
-                if (product is null)
-                    return false;
-
-                EnsureEditable(product);
+                var product = await GetEditableProductAsync(
+                    workspaceId,
+                    userId,
+                    productId,
+                    cancellationToken);
 
                 var image = product.Images
-                    .FirstOrDefault(x => x.Id == imageId);
+                    .SingleOrDefault(x => x.Id == imageId);
 
                 if (image is null)
                     return false;
@@ -162,29 +169,28 @@ namespace Modaxa.Application.Services
 
                 product.Images.Remove(image);
 
-                var orderedImages = product.Images
+                product.UpdatedAt = DateTime.UtcNow;
+
+                await _repository.SaveChangesAsync(
+                    cancellationToken);
+
+                var remainingImages = product.Images
                     .OrderBy(x => x.DisplayOrder)
                     .ToList();
 
-                for (int i = 0; i < orderedImages.Count; i++)
+                for (var i = 0; i < remainingImages.Count; i++)
                 {
-                    orderedImages[i].DisplayOrder = i + 1;
-                    orderedImages[i].UpdatedAt = DateTime.UtcNow;
+                    remainingImages[i].DisplayOrder = i + 1;
+                    remainingImages[i].UpdatedAt = DateTime.UtcNow;
                 }
 
-                product.UpdatedAt = DateTime.UtcNow;
+                if (wasMainImage && remainingImages.Count > 0)
+                {
+                    remainingImages[0].IsMainImage = true;
+                }
 
-                await _productRepository.SaveChangesAsync(
+                await _repository.SaveChangesAsync(
                     cancellationToken);
-
-                if (wasMainImage && orderedImages.Count > 0)
-                {
-                    orderedImages[0].IsMainImage = true;
-                    orderedImages[0].UpdatedAt = DateTime.UtcNow;
-
-                    await _productRepository.SaveChangesAsync(
-                        CancellationToken.None);
-                }
 
                 return true;
             }
@@ -194,9 +200,9 @@ namespace Modaxa.Application.Services
             }
         }
 
-        // ANA FOTOGRAF BELIRLE
-
         public async Task<bool> SetMainImageAsync(
+            Guid workspaceId,
+            Guid userId,
             Guid productId,
             Guid imageId,
             CancellationToken cancellationToken = default)
@@ -205,45 +211,38 @@ namespace Modaxa.Application.Services
 
             try
             {
-                var product = await _productRepository
-                    .GetByIdAsync(productId, cancellationToken);
-
-                if (product is null)
-                    return false;
-
-                EnsureEditable(product);
-
-                var selectedImage = product.Images
-                    .FirstOrDefault(x => x.Id == imageId);
-
-                if (selectedImage is null)
-                    return false;
-
-                if (selectedImage.IsMainImage)
-                    return true;
-
-                foreach (var image in product.Images)
-                {
-                    if (image.IsMainImage)
-                    {
-                        image.IsMainImage = false;
-                        image.UpdatedAt = DateTime.UtcNow;
-                    }
-                }
-
-                // Unique index cakismasini onlemek icin
-                // eski ana fotograf durumunu once kaydet.
-
-                await _productRepository.SaveChangesAsync(
+                var product = await GetEditableProductAsync(
+                    workspaceId,
+                    userId,
+                    productId,
                     cancellationToken);
 
-                selectedImage.IsMainImage = true;
-                selectedImage.UpdatedAt = DateTime.UtcNow;
+                var image = product.Images
+                    .SingleOrDefault(x => x.Id == imageId);
+
+                if (image is null)
+                    return false;
+
+                if (image.IsMainImage)
+                    return true;
+
+                foreach (var currentImage in product.Images
+                    .Where(x => x.IsMainImage))
+                {
+                    currentImage.IsMainImage = false;
+                    currentImage.UpdatedAt = DateTime.UtcNow;
+                }
+
+                await _repository.SaveChangesAsync(
+                    cancellationToken);
+
+                image.IsMainImage = true;
+                image.UpdatedAt = DateTime.UtcNow;
 
                 product.UpdatedAt = DateTime.UtcNow;
 
-                await _productRepository.SaveChangesAsync(
-                    CancellationToken.None);
+                await _repository.SaveChangesAsync(
+                    cancellationToken);
 
                 return true;
             }
@@ -253,9 +252,9 @@ namespace Modaxa.Application.Services
             }
         }
 
-        // FOTOGRAFLARI SIRALA
-
         public async Task<bool> ReorderAsync(
+            Guid workspaceId,
+            Guid userId,
             Guid productId,
             IReadOnlyList<Guid> imageIds,
             CancellationToken cancellationToken = default)
@@ -264,33 +263,32 @@ namespace Modaxa.Application.Services
 
             try
             {
-                var product = await _productRepository
-                    .GetByIdAsync(productId, cancellationToken);
+                var product = await GetEditableProductAsync(
+                    workspaceId,
+                    userId,
+                    productId,
+                    cancellationToken);
 
-                if (product is null)
-                    return false;
-
-                EnsureEditable(product);
-
-                if (imageIds.Count != product.Images.Count ||
+                if (imageIds is null ||
+                    imageIds.Count != product.Images.Count ||
                     imageIds.Distinct().Count() != imageIds.Count)
                 {
                     throw new BusinessRuleException(
-                        "Image order must contain every image exactly once.");
+                        "Invalid image order.");
                 }
 
-                var imageMap = product.Images
+                var images = product.Images
                     .ToDictionary(x => x.Id);
 
-                if (imageIds.Any(id => !imageMap.ContainsKey(id)))
+                if (imageIds.Any(id => !images.ContainsKey(id)))
                 {
                     throw new BusinessRuleException(
-                        "Invalid image ID in image order.");
+                        "Invalid image order.");
                 }
 
-                for (int i = 0; i < imageIds.Count; i++)
+                for (var i = 0; i < imageIds.Count; i++)
                 {
-                    var image = imageMap[imageIds[i]];
+                    var image = images[imageIds[i]];
 
                     image.DisplayOrder = i + 1;
                     image.UpdatedAt = DateTime.UtcNow;
@@ -298,7 +296,7 @@ namespace Modaxa.Application.Services
 
                 product.UpdatedAt = DateTime.UtcNow;
 
-                await _productRepository.SaveChangesAsync(
+                await _repository.SaveChangesAsync(
                     cancellationToken);
 
                 return true;
@@ -309,20 +307,46 @@ namespace Modaxa.Application.Services
             }
         }
 
-        // URUN DUZENLEME KONTROLU
-
-        private static void EnsureEditable(Product product)
+        private async Task<Product> GetProductAsync(
+            Guid workspaceId,
+            Guid productId,
+            CancellationToken cancellationToken)
         {
+            var product = await _repository.GetByIdAsync(
+                workspaceId,
+                productId,
+                cancellationToken);
+
+            return product ?? throw new KeyNotFoundException(
+                "Product not found.");
+        }
+
+        private async Task<Product> GetEditableProductAsync(
+            Guid workspaceId,
+            Guid userId,
+            Guid productId,
+            CancellationToken cancellationToken)
+        {
+            await _authorization.EnsurePermissionAsync(
+                workspaceId,
+                userId,
+                WorkspacePermission.ManageProducts,
+                cancellationToken);
+
+            var product = await GetProductAsync(
+                workspaceId,
+                productId,
+                cancellationToken);
+
             if (product.Status != ProductStatus.Draft ||
-                !string.IsNullOrWhiteSpace(
-                    product.ShopierProductId))
+                !string.IsNullOrWhiteSpace(product.ShopierProductId))
             {
                 throw new BusinessRuleException(
                     "Only local draft product images can be modified.");
             }
-        }
 
-        // DTO DONUSUMU
+            return product;
+        }
 
         private static ProductImageDto MapToDto(
             ProductImage image)

@@ -11,11 +11,17 @@ namespace Modaxa.Infrastructure.Persistence.Configurations
     : IEntityTypeConfiguration<Category>
     {
         public void Configure(
-            EntityTypeBuilder<Category> builder)
+       EntityTypeBuilder<Category> builder)
         {
             builder.ToTable("Categories");
 
             builder.HasKey(x => x.Id);
+
+            builder.HasAlternateKey(x => new
+            {
+                x.WorkspaceId,
+                x.Id
+            });
 
             builder.Property(x => x.Name)
                 .IsRequired()
@@ -24,9 +30,27 @@ namespace Modaxa.Infrastructure.Persistence.Configurations
             builder.Property(x => x.ShopierCategoryId)
                 .HasMaxLength(100);
 
-            builder.HasIndex(x => x.ShopierCategoryId)
+            builder.Property(x => x.WorkspaceId)
+                .IsRequired();
+
+            builder.HasIndex(x => new
+            {
+                x.WorkspaceId,
+                x.ShopierCategoryId
+            })
                 .IsUnique()
                 .HasFilter("[ShopierCategoryId] IS NOT NULL");
+
+            builder.HasOne(x => x.Workspace)
+                .WithMany(x => x.Categories)
+                .HasForeignKey(x => x.WorkspaceId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            builder.HasIndex(x => new
+            {
+                x.WorkspaceId,
+                x.Name
+            });
         }
     }
 }

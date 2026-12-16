@@ -1,5 +1,4 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
-using Modaxa.Application.Interface.Services;
 using Modaxa.Application.Interfaces.Services;
 using Modaxa.Application.Services;
 using System;
@@ -27,6 +26,9 @@ namespace Modaxa.Application
 
             services.AddScoped<IProductImageService,
                 ProductImageService>();
+
+            services.AddScoped<IWorkspaceService, 
+                WorkspaceService>();
 
             return services;
         }

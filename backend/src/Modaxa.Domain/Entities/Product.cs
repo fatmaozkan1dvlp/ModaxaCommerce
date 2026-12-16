@@ -67,6 +67,9 @@ namespace Modaxa.Domain.Entities
         public Guid? CategoryId { get; set; }
 
         public Category? Category { get; set; }
+        public Guid WorkspaceId { get; set; }
+
+        public Workspace Workspace { get; set; }= null!;
 
         // Çoklu kategori ilişkisi
         public ICollection<ProductCategory> ProductCategories

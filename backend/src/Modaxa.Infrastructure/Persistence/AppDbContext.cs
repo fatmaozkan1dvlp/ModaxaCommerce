@@ -1,12 +1,14 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Text;
+﻿
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Modaxa.Domain.Entities;
+using Modaxa.Infrastructure.Identity;
 
 namespace Modaxa.Infrastructure.Persistence
 {
-    public class AppDbContext : DbContext
+    public class AppDbContext
+        : IdentityDbContext<ApplicationUser, IdentityRole<Guid>, Guid>
     {
         public AppDbContext(
             DbContextOptions<AppDbContext> options)
@@ -14,15 +16,25 @@ namespace Modaxa.Infrastructure.Persistence
         {
         }
 
-        public DbSet<Product> Products => Set<Product>();
+        public DbSet<Product> Products => 
+            Set<Product>();
 
-        public DbSet<Category> Categories => Set<Category>();
+        public DbSet<Category> Categories => 
+            Set<Category>();
 
         public DbSet<ProductImage> ProductImages =>
             Set<ProductImage>();
 
         public DbSet<ProductCategory> ProductCategories =>
             Set<ProductCategory>();
+
+        public DbSet<RefreshToken> RefreshTokens => 
+            Set<RefreshToken>();
+
+        public DbSet<Workspace> Workspaces => Set<Workspace>();
+
+        public DbSet<WorkspaceMember> WorkspaceMembers
+            => Set<WorkspaceMember>();
 
         protected override void OnModelCreating(
             ModelBuilder modelBuilder)
@@ -31,6 +43,17 @@ namespace Modaxa.Infrastructure.Persistence
 
             modelBuilder.ApplyConfigurationsFromAssembly(
                 typeof(AppDbContext).Assembly);
+
+            modelBuilder.Entity<ApplicationUser>(entity =>
+            {
+                entity.Property(x => x.FirstName)
+                    .HasMaxLength(100)
+                    .IsRequired();
+
+                entity.Property(x => x.LastName)
+                    .HasMaxLength(100)
+                    .IsRequired();
+            });
         }
     }
 }

@@ -8,9 +8,13 @@ namespace Modaxa.Application.Interfaces.Services
     public interface IShopierSyncService
     {
         Task<SyncResultDto> SyncCategoriesAsync(
-       CancellationToken cancellationToken = default);
+        Guid workspaceId,
+        Guid userId,
+        CancellationToken cancellationToken = default);
 
         Task<SyncResultDto> SyncProductsAsync(
+            Guid workspaceId,
+            Guid userId,
             CancellationToken cancellationToken = default);
     }
 }

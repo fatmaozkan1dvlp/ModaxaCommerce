@@ -8,7 +8,9 @@ namespace Modaxa.Application.Interfaces.Services
     public interface IProductPublishService
     {
         Task<ProductPublishResultDto?> PublishAsync(
-            Guid productId,
-            CancellationToken cancellationToken = default);
+       Guid workspaceId,
+       Guid userId,
+       Guid productId,
+       CancellationToken cancellationToken = default);
     }
 }

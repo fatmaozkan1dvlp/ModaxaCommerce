@@ -1,7 +1,8 @@
 ﻿using Modaxa.Application.DTOs.Shopier;
-using Modaxa.Application.Interface.Repositories;
+using Modaxa.Application.Interfaces.Repositories;
 using Modaxa.Application.Interfaces.Integrations;
 using Modaxa.Application.Interfaces.Services;
+using Modaxa.Application.Interfaces.Authorization;
 using Modaxa.Domain.Entities;
 using Modaxa.Domain.Enums;
 using System;
@@ -13,25 +14,37 @@ namespace Modaxa.Application.Services
 {
     public class ShopierSyncService : IShopierSyncService
     {
+
         private readonly IShopierClient _shopierClient;
         private readonly ICategoryRepository _categoryRepository;
         private readonly IProductRepository _productRepository;
+        private readonly ILegacyShopierAccessService _shopierAccess;
 
         public ShopierSyncService(
             IShopierClient shopierClient,
             ICategoryRepository categoryRepository,
-            IProductRepository productRepository)
+            IProductRepository productRepository,
+            ILegacyShopierAccessService shopierAccess)
         {
             _shopierClient = shopierClient;
             _categoryRepository = categoryRepository;
             _productRepository = productRepository;
+            _shopierAccess = shopierAccess;
         }
+
 
         // KATEGORI SENKRONIZASYONU
 
         public async Task<SyncResultDto> SyncCategoriesAsync(
+            Guid workspaceId,
+            Guid userId,
             CancellationToken cancellationToken = default)
         {
+            await _shopierAccess.EnsureAccessAsync(
+                workspaceId,
+                userId,
+                cancellationToken);
+
             var result = new SyncResultDto
             {
                 StartedAt = DateTimeOffset.UtcNow
@@ -43,7 +56,9 @@ namespace Modaxa.Application.Services
             result.TotalReceived = shopierCategories.Count;
 
             var localCategories = await _categoryRepository
-                .GetShopierCategoriesAsync(cancellationToken);
+                .GetShopierCategoriesAsync(
+                 workspaceId,
+                 cancellationToken);
 
             var categoryMap = localCategories.ToDictionary(
                 x => x.ShopierCategoryId!,
@@ -90,12 +105,14 @@ namespace Modaxa.Application.Services
                 {
                     var newCategory = new Category
                     {
+                        WorkspaceId = workspaceId,
                         Name = title,
                         ShopierCategoryId = shopierId,
                         Placement = source.Placement
                     };
 
                     await _categoryRepository.AddAsync(
+                        workspaceId,
                         newCategory,
                         cancellationToken);
 
@@ -116,8 +133,15 @@ namespace Modaxa.Application.Services
         // URUN SENKRONIZASYONU
 
         public async Task<SyncResultDto> SyncProductsAsync(
+            Guid workspaceId,
+            Guid userId,
             CancellationToken cancellationToken = default)
         {
+            await _shopierAccess.EnsureAccessAsync(
+                workspaceId,
+                userId,
+                cancellationToken);
+
             var result = new SyncResultDto
             {
                 StartedAt = DateTimeOffset.UtcNow
@@ -129,7 +153,9 @@ namespace Modaxa.Application.Services
             result.TotalReceived = shopierProducts.Count;
 
             var localProducts = await _productRepository
-                .GetShopierProductsAsync(cancellationToken);
+                .GetShopierProductsAsync(
+                workspaceId,
+                cancellationToken);
 
             var productMap = localProducts.ToDictionary(
                 x => x.ShopierProductId!,
@@ -172,8 +198,24 @@ namespace Modaxa.Application.Services
                     bool productChanged =
                         ApplyProductData(existingProduct, source);
 
+                    var existingImageIds = existingProduct.Images
+                        .Select(x => x.Id)
+                        .ToHashSet();
+
                     bool imagesChanged =
                         SyncImages(existingProduct, source);
+
+                    var newImages = existingProduct.Images
+                        .Where(x => !existingImageIds.Contains(x.Id))
+                        .ToList();
+
+                    foreach (var newImage in newImages)
+                    {
+                        await _productRepository.AddImageAsync(
+                            workspaceId,
+                            newImage,
+                            cancellationToken);
+                    }
 
                     existingProduct.LastSyncedAt =
                         DateTimeOffset.UtcNow;
@@ -194,6 +236,7 @@ namespace Modaxa.Application.Services
                 {
                     var product = new Product
                     {
+                        WorkspaceId = workspaceId,
                         ShopierProductId = shopierId
                     };
 
@@ -207,6 +250,7 @@ namespace Modaxa.Application.Services
                         product.ShopierCreatedAt?.UtcDateTime;
 
                     await _productRepository.AddAsync(
+                        workspaceId,
                         product,
                         cancellationToken);
 

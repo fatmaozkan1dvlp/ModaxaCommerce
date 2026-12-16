@@ -12,6 +12,9 @@ namespace Modaxa.Domain.Entities
         public string? ShopierCategoryId { get; set; }
 
         public int Placement { get; set; }
+        public Guid WorkspaceId { get; set; }
+
+        public Workspace Workspace { get; set; } = null!;
 
         // Mevcut ilişki (geçici)
         public ICollection<Product> Products
