@@ -11,10 +11,18 @@
 - `IStoreOAuthCredentialWriter` can atomically persist a grant **after** the caller has verified the seller identity; there is deliberately no public endpoint to inject tokens.
 - Unit tests check tenant, store, expiry and seller-binding invariants.
 
+## Added: durable OAuth CSRF state
+
+- 256-bit random Base64URL state tokens; only SHA-256 hashes are persisted in StoreOAuthAttempts.
+- Ten-minute expiry, workspace/store/user/provider binding and authenticated ManageStores permission checks.
+- Atomic conditional SQL update consumes a state once; concurrent/replayed callbacks fail closed.
+- The initiating user’s permission and linked store status are checked again at consumption.
+- No public authorization or callback endpoint is enabled yet; this groundwork is internal-only.
+
 ## Not yet implemented — do not claim production readiness
 
 1. Shopier OAuth app registration, client id/secret and exact registered redirect URI.
-2. Durable high-entropy anti-CSRF state: bound to logged-in user/workspace/store, single-use, short expiry and replay prevention.
+2. Wire the tested durable OAuth CSRF state engine to the Shopier authorization redirect and callback.
 3. Server-side Authorization Code exchange and refresh/revoke with explicit, official Shopier endpoint contracts.
 4. Verification of seller identity from the authenticated Shopier owner endpoint **before** saving credentials.
 5. Safe distributed refresh locking, rate limits, and audit events; access-token expiry currently blocks calls until renewal.
