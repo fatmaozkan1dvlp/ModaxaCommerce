@@ -73,6 +73,16 @@ namespace Modaxa.Infrastructure.Persistence.Configurations
                 x.Id
             });
 
+            // Composite key allows publish jobs to prove tenant, store and
+            // product belong to the very same listing.
+            builder.HasAlternateKey(x => new
+            {
+                x.WorkspaceId,
+                x.Id,
+                x.ProductId,
+                x.StoreId
+            });
+
             builder.HasOne(x => x.Product)
                 .WithMany(x => x.Listings)
                 .HasForeignKey(x => new
