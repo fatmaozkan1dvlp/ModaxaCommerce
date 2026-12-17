@@ -27,6 +27,9 @@ namespace Modaxa.Application
             services.AddScoped<IMarketplaceReconciliationService,
                 MarketplaceReconciliationService>();
 
+            services.AddScoped<IStoreOAuthFlowService,
+                StoreOAuthFlowService>();
+
             services.AddScoped<IProductImageService,
                 ProductImageService>();
 
