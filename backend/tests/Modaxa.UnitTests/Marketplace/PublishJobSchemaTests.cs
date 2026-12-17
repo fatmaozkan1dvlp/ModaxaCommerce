@@ -27,8 +27,8 @@ public sealed class PublishJobSchemaTests
         Assert.NotNull(entity);
 
         var relationship = Assert.Single(
-            entity.GetForeignKeys().Where(x =>
-                x.PrincipalEntityType.ClrType == typeof(ProductListing)));
+            entity.GetForeignKeys(),
+            x => x.PrincipalEntityType.ClrType == typeof(ProductListing));
 
         Assert.Equal(
             new[] { "WorkspaceId", "ProductListingId", "ProductId", "StoreId" },
