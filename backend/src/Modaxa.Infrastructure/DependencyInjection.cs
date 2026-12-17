@@ -105,6 +105,8 @@ public static class DependencyInjection
 
         services.AddScoped<IStoreOAuthStateService, StoreOAuthStateService>();
 
+        services.AddScoped<IMarketplaceOAuthGateway, ShopierOAuthGateway>();
+
         services.AddScoped<IProductListingRepository, ProductListingRepository>();
 
         services.AddScoped<IPublishJobService, PublishJobService>();
