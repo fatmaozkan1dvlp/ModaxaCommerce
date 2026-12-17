@@ -1,0 +1,31 @@
+name: Backend CI
+
+on:
+  push:
+    branches:
+      - main
+      - 'feature/**'
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup pinned .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Restore
+        run: dotnet restore backend/ModaxaCommerce.sln
+
+      - name: Build with warnings as errors
+        run: dotnet build backend/ModaxaCommerce.sln --no-restore -warnaserror
+
+      - name: Run tests
+        run: dotnet test backend/ModaxaCommerce.sln --no-build

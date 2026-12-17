@@ -24,8 +24,6 @@ namespace Modaxa.Application.Services
         private readonly ILegacyShopierStoreContextResolver _resolver;
         private readonly ILegacyShopierAccessService _access;
 
-        private static readonly SemaphoreSlim PublishLock = new(1, 1);
-
         public ProductPublishService(
             IProductRepository products,
             IProductListingRepository listings,
@@ -67,28 +65,19 @@ namespace Modaxa.Application.Services
             Guid productId,
             CancellationToken cancellationToken = default)
         {
-            await PublishLock.WaitAsync(cancellationToken);
+            await _access.EnsureAccessAsync(
+                workspaceId,
+                userId,
+                cancellationToken);
 
-            try
-            {
-                await _access.EnsureAccessAsync(
-                    workspaceId,
-                    userId,
-                    cancellationToken);
+            var context = _resolver.Resolve(
+                workspaceId,
+                storeId);
 
-                var context = _resolver.Resolve(
-                    workspaceId,
-                    storeId);
-
-                return await PublishCoreAsync(
-                    context,
-                    productId,
-                    cancellationToken);
-            }
-            finally
-            {
-                PublishLock.Release();
-            }
+            return await PublishCoreAsync(
+                context,
+                productId,
+                cancellationToken);
         }
 
         private async Task<ProductPublishResultDto?> PublishCoreAsync(
