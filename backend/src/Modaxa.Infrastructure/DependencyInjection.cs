@@ -113,6 +113,9 @@ public static class DependencyInjection
 
         services.AddScoped<IPublishJobService, PublishJobService>();
 
+        // Internal claim/finalize service only; no background dispatcher enabled.
+        services.AddScoped<IPublishJobLifecycleService, PublishJobLifecycleService>();
+
 
         services.AddScoped<ICredentialEncryptionService, CredentialEncryptionService>();
 

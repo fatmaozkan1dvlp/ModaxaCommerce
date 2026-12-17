@@ -28,6 +28,8 @@ public sealed class PublishJobConfiguration : IEntityTypeConfiguration<PublishJo
         builder.Property(x => x.RequestedByUserId).IsRequired();
         builder.Property(x => x.Status).HasConversion<int>().IsRequired();
         builder.Property(x => x.AttemptCount).IsRequired();
+        builder.Property(x => x.LeaseId);
+        builder.Property(x => x.LeaseExpiresAt);
         builder.Property(x => x.RemoteOperationId).HasMaxLength(150);
         builder.Property(x => x.RemoteProductId).HasMaxLength(150);
         builder.Property(x => x.LastErrorCode).HasMaxLength(100);
@@ -65,6 +67,11 @@ public sealed class PublishJobConfiguration : IEntityTypeConfiguration<PublishJo
         builder.HasIndex(x => new
         {
             x.Status, x.CreatedAt
+        });
+
+        builder.HasIndex(x => new
+        {
+            x.Status, x.LeaseExpiresAt
         });
 
         builder.HasIndex(x => new

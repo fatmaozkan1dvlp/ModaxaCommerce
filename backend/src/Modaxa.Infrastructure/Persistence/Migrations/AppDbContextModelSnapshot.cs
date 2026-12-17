@@ -494,6 +494,8 @@ namespace Modaxa.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("FinishedAt").HasColumnType("datetimeoffset");
                     b.Property<string>("LastErrorCode").HasMaxLength(100).HasColumnType("nvarchar(100)");
                     b.Property<string>("LastErrorMessage").HasMaxLength(2000).HasColumnType("nvarchar(2000)");
+                    b.Property<Guid?>("LeaseId").HasColumnType("uniqueidentifier");
+                    b.Property<DateTimeOffset?>("LeaseExpiresAt").HasColumnType("datetimeoffset");
                     b.Property<Guid>("ProductId").HasColumnType("uniqueidentifier");
                     b.Property<Guid>("ProductListingId").HasColumnType("uniqueidentifier");
                     b.Property<Guid>("RequestedByUserId").HasColumnType("uniqueidentifier");
@@ -509,6 +511,7 @@ namespace Modaxa.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
                     b.HasAlternateKey("WorkspaceId", "Id");
                     b.HasIndex("Status", "CreatedAt");
+                    b.HasIndex("Status", "LeaseExpiresAt");
                     b.HasIndex("WorkspaceId", "ProductListingId").IsUnique().HasFilter("[Status] IN (0, 1, 4)");
                     b.HasIndex("WorkspaceId", "ProductListingId", "ProductId", "StoreId");
                     b.HasIndex("WorkspaceId", "StoreId", "ClientRequestId").IsUnique();
