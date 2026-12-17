@@ -10,13 +10,11 @@ namespace Modaxa.Infrastructure.Integrations.Marketplace;
 
 public sealed class ShopierMarketplaceProvider : IMarketplaceProvider
 {
-    private readonly IShopierClient _shopierClient;
-    private readonly LegacyShopierStoreGuard _storeGuard;
+    private readonly IShopierStoreClientFactory _clients;
 
-    public ShopierMarketplaceProvider(IShopierClient shopierClient, LegacyShopierStoreGuard storeGuard)
+    public ShopierMarketplaceProvider(IShopierStoreClientFactory clients)
     {
-        _shopierClient = shopierClient;
-        _storeGuard = storeGuard;
+        _clients = clients;
     }
 
     public MarketplaceProvider Provider => MarketplaceProvider.Shopier;
@@ -33,15 +31,15 @@ public sealed class ShopierMarketplaceProvider : IMarketplaceProvider
     public async Task<MarketplaceStoreInfoDto> GetStoreInfoAsync(MarketplaceStoreContext context,
         CancellationToken cancellationToken = default)
     {
-        await _storeGuard.EnsureAccessAsync(context, cancellationToken);
+        var client = await _clients.CreateAsync(context, cancellationToken);
         throw new NotSupportedException("Shopier store identity mapping is not implemented yet.");
     }
 
     public async Task<IReadOnlyList<MarketplaceCategoryDto>> GetCategoriesAsync(MarketplaceStoreContext context,
         CancellationToken cancellationToken = default)
     {
-        await _storeGuard.EnsureAccessAsync(context, cancellationToken);
-        var categories = await _shopierClient.GetCategoriesAsync(cancellationToken);
+        var client = await _clients.CreateAsync(context, cancellationToken);
+        var categories = await client.GetCategoriesAsync(cancellationToken);
         return categories.Select(category => new MarketplaceCategoryDto
         {
             ExternalCategoryId = category.Id,
@@ -53,15 +51,15 @@ public sealed class ShopierMarketplaceProvider : IMarketplaceProvider
     public async Task<IReadOnlyList<MarketplaceProductDto>> GetProductsAsync(MarketplaceStoreContext context,
         CancellationToken cancellationToken = default)
     {
-        await _storeGuard.EnsureAccessAsync(context, cancellationToken);
-        var products = await _shopierClient.GetProductsAsync(cancellationToken);
+        var client = await _clients.CreateAsync(context, cancellationToken);
+        var products = await client.GetProductsAsync(cancellationToken);
         return products.Select(MapProduct).ToList();
     }
 
     public async Task<MarketplacePublishResultDto> CreateProductAsync(MarketplaceStoreContext context,
         MarketplaceCreateProductDto product, CancellationToken cancellationToken = default)
     {
-        await _storeGuard.EnsureAccessAsync(context, cancellationToken);
+        var client = await _clients.CreateAsync(context, cancellationToken);
         var validationError = ValidateProduct(product);
         if (validationError is not null)
         {
@@ -97,7 +95,7 @@ public sealed class ShopierMarketplaceProvider : IMarketplaceProvider
         ShopierProductDto? created = null;
         try
         {
-            created = await _shopierClient.CreateProductAsync(request, cancellationToken);
+            created = await client.CreateProductAsync(request, cancellationToken);
             if (string.IsNullOrWhiteSpace(created.Id)) return CreateReviewResult();
             return new MarketplacePublishResultDto
             {
