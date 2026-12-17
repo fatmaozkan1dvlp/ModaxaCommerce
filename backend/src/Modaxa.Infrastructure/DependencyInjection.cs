@@ -126,6 +126,28 @@ public static class DependencyInjection
 
         services.AddScoped<LegacyShopierStoreGuard>();
 
+        services.AddScoped<IShopierStoreClientFactory, ShopierStoreClientFactory>();
+
+        services.AddHttpClient("Shopier.StoreScoped", (serviceProvider, client) =>
+        {
+            var options = serviceProvider
+                .GetRequiredService<IOptions<ShopierOptions>>().Value;
+
+            var baseUrl = new Uri(options.BaseUrl, UriKind.Absolute);
+            if (baseUrl.Scheme != Uri.UriSchemeHttps)
+                throw new InvalidOperationException(
+                    "Shopier API base URL must use HTTPS.");
+
+            client.BaseAddress = baseUrl;
+            client.Timeout = TimeSpan.FromSeconds(options.TimeoutSeconds);
+            client.DefaultRequestHeaders.Accept.Add(
+                new MediaTypeWithQualityHeaderValue("application/json"));
+        })
+        .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+        {
+            AllowAutoRedirect = false
+        });
+
         services.AddScoped<ILegacyShopierStoreContextResolver, LegacyShopierStoreContextResolver>();
 
         services.AddScoped<
