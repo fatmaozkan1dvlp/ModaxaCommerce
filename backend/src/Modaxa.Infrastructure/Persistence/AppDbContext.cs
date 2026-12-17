@@ -44,6 +44,9 @@ namespace Modaxa.Infrastructure.Persistence
         public DbSet<ProductListing> ProductListings
             => Set<ProductListing>();
 
+        public DbSet<PublishJob> PublishJobs
+            => Set<PublishJob>();
+
         protected override void OnModelCreating(
             ModelBuilder modelBuilder)
         {
