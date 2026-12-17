@@ -47,6 +47,9 @@ namespace Modaxa.Infrastructure.Persistence
         public DbSet<PublishJob> PublishJobs
             => Set<PublishJob>();
 
+        public DbSet<StoreOAuthAttempt> StoreOAuthAttempts
+            => Set<StoreOAuthAttempt>();
+
         protected override void OnModelCreating(
             ModelBuilder modelBuilder)
         {
