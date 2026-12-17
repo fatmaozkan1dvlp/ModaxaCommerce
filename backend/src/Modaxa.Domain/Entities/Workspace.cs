@@ -21,5 +21,9 @@ namespace Modaxa.Domain.Entities
 
         public ICollection<Category> Categories { get; set; }
             = new List<Category>();
+
+        public ICollection<Store> Stores { get; set; }
+            = new List<Store>();
+
     }
 }

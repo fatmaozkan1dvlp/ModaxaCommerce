@@ -1,32 +1,39 @@
 ﻿using Modaxa.Application.DTOs.Shopier;
 using Modaxa.Application.Interfaces.Repositories;
-using Modaxa.Application.Interfaces.Integrations;
+using Modaxa.Application.DTOs.Marketplace;
+using Modaxa.Application.Interfaces.Integrations.Marketplace;
+using Modaxa.Domain.Exceptions;
 using Modaxa.Application.Interfaces.Services;
 using Modaxa.Application.Interfaces.Authorization;
 using Modaxa.Domain.Entities;
 using Modaxa.Domain.Enums;
 using System;
 using System.Collections.Generic;
-using System.Globalization;
-using System.Text;
 
 namespace Modaxa.Application.Services
 {
     public class ShopierSyncService : IShopierSyncService
     {
 
-        private readonly IShopierClient _shopierClient;
+        private readonly IMarketplaceProviderFactory _providerFactory;
+        private readonly ILegacyShopierStoreContextResolver _contextResolver;
+        private readonly IProductListingRepository _listingRepository;
+        private static readonly SemaphoreSlim SyncLock = new(1, 1);
         private readonly ICategoryRepository _categoryRepository;
         private readonly IProductRepository _productRepository;
         private readonly ILegacyShopierAccessService _shopierAccess;
 
         public ShopierSyncService(
-            IShopierClient shopierClient,
+            IMarketplaceProviderFactory providerFactory,
+            ILegacyShopierStoreContextResolver contextResolver,
+            IProductListingRepository listingRepository,
             ICategoryRepository categoryRepository,
             IProductRepository productRepository,
             ILegacyShopierAccessService shopierAccess)
         {
-            _shopierClient = shopierClient;
+            _providerFactory = providerFactory;
+            _contextResolver = contextResolver;
+            _listingRepository = listingRepository;
             _categoryRepository = categoryRepository;
             _productRepository = productRepository;
             _shopierAccess = shopierAccess;
@@ -35,10 +42,19 @@ namespace Modaxa.Application.Services
 
         // KATEGORI SENKRONIZASYONU
 
-        public async Task<SyncResultDto> SyncCategoriesAsync(
-            Guid workspaceId,
-            Guid userId,
+        public Task<SyncResultDto> SyncCategoriesAsync(
+            Guid workspaceId, Guid userId,
             CancellationToken cancellationToken = default)
+            => RunLockedAsync(() => SyncCategoriesCoreAsync(workspaceId, userId, null, cancellationToken), cancellationToken);
+
+        public Task<SyncResultDto> SyncCategoriesAsync(
+            Guid workspaceId, Guid userId, Guid storeId,
+            CancellationToken cancellationToken = default)
+            => RunLockedAsync(() => SyncCategoriesCoreAsync(workspaceId, userId, storeId, cancellationToken), cancellationToken);
+
+        private async Task<SyncResultDto> SyncCategoriesCoreAsync(
+            Guid workspaceId, Guid userId, Guid? storeId,
+            CancellationToken cancellationToken)
         {
             await _shopierAccess.EnsureAccessAsync(
                 workspaceId,
@@ -50,8 +66,9 @@ namespace Modaxa.Application.Services
                 StartedAt = DateTimeOffset.UtcNow
             };
 
-            var shopierCategories = await _shopierClient
-                .GetCategoriesAsync(cancellationToken);
+            var context = _contextResolver.Resolve(workspaceId, storeId);
+            var provider = _providerFactory.GetProvider(context.Provider);
+            var shopierCategories = await provider.GetCategoriesAsync(context, cancellationToken);
 
             result.TotalReceived = shopierCategories.Count;
 
@@ -71,8 +88,8 @@ namespace Modaxa.Application.Services
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                var shopierId = source.Id?.Trim();
-                var title = source.Title?.Trim();
+                var shopierId = source.ExternalCategoryId?.Trim();
+                var title = source.Name?.Trim();
 
                 if (string.IsNullOrWhiteSpace(shopierId) ||
                     string.IsNullOrWhiteSpace(title) ||
@@ -132,10 +149,19 @@ namespace Modaxa.Application.Services
 
         // URUN SENKRONIZASYONU
 
-        public async Task<SyncResultDto> SyncProductsAsync(
-            Guid workspaceId,
-            Guid userId,
+        public Task<SyncResultDto> SyncProductsAsync(
+            Guid workspaceId, Guid userId,
             CancellationToken cancellationToken = default)
+            => RunLockedAsync(() => SyncProductsCoreAsync(workspaceId, userId, null, cancellationToken), cancellationToken);
+
+        public Task<SyncResultDto> SyncProductsAsync(
+            Guid workspaceId, Guid userId, Guid storeId,
+            CancellationToken cancellationToken = default)
+            => RunLockedAsync(() => SyncProductsCoreAsync(workspaceId, userId, storeId, cancellationToken), cancellationToken);
+
+        private async Task<SyncResultDto> SyncProductsCoreAsync(
+            Guid workspaceId, Guid userId, Guid? storeId,
+            CancellationToken cancellationToken)
         {
             await _shopierAccess.EnsureAccessAsync(
                 workspaceId,
@@ -147,10 +173,18 @@ namespace Modaxa.Application.Services
                 StartedAt = DateTimeOffset.UtcNow
             };
 
-            var shopierProducts = await _shopierClient
-                .GetProductsAsync(cancellationToken);
+            var context = _contextResolver.Resolve(workspaceId, storeId);
+            var provider = _providerFactory.GetProvider(context.Provider);
+            var shopierProducts = await provider.GetProductsAsync(context, cancellationToken);
 
             result.TotalReceived = shopierProducts.Count;
+
+            var allLocalProducts = await _productRepository.GetAllAsync(workspaceId, cancellationToken);
+            if (allLocalProducts.Any(x => x.Status == ProductStatus.Publishing &&
+                string.IsNullOrWhiteSpace(x.ShopierProductId)))
+            {
+                throw new BusinessRuleException("An unresolved publishing operation must be reviewed before product sync.");
+            }
 
             var localProducts = await _productRepository
                 .GetShopierProductsAsync(
@@ -160,6 +194,12 @@ namespace Modaxa.Application.Services
             var productMap = localProducts.ToDictionary(
                 x => x.ShopierProductId!,
                 StringComparer.OrdinalIgnoreCase);
+
+            var storeListings = await _listingRepository.GetByStoreIdAsync(
+                workspaceId, context.StoreId, cancellationToken);
+            var remoteListingMap = storeListings
+                .Where(x => x.ExternalProductId != null)
+                .ToDictionary(x => x.ExternalProductId!, StringComparer.OrdinalIgnoreCase);
 
             var processedIds = new HashSet<string>(
                 StringComparer.OrdinalIgnoreCase);
@@ -174,7 +214,7 @@ namespace Modaxa.Application.Services
                     continue;
                 }
 
-                var shopierId = source.Id.Trim();
+                var shopierId = source.ExternalProductId.Trim();
 
                 if (!processedIds.Add(shopierId))
                 {
@@ -189,7 +229,33 @@ namespace Modaxa.Application.Services
                     if (existingProduct.Status ==
                             ProductStatus.Publishing ||
                         existingProduct.Status ==
-                            ProductStatus.Pending)
+                            ProductStatus.Pending ||
+                        existingProduct.Status == ProductStatus.Archived)
+                    {
+                        result.Skipped++;
+                        continue;
+                    }
+
+                    if (remoteListingMap.TryGetValue(shopierId, out var linkedListing) &&
+                        linkedListing.ProductId != existingProduct.Id)
+                    {
+                        throw new BusinessRuleException("Remote product is linked to a different catalog product.");
+                    }
+
+                    var listing = await _listingRepository.GetByProductAndStoreAsync(
+                        workspaceId, existingProduct.Id, context.StoreId, cancellationToken);
+
+                    if (listing is not null &&
+                        (listing.Status != ProductListingStatus.Published ||
+                         !string.Equals(listing.ExternalProductId, shopierId, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        result.Skipped++;
+                        continue;
+                    }
+
+                    // During the legacy transition, do not overwrite catalog data
+                    // when this listing has independently configured overrides.
+                    if (listing is not null && HasOverrides(listing))
                     {
                         result.Skipped++;
                         continue;
@@ -220,7 +286,19 @@ namespace Modaxa.Application.Services
                     existingProduct.LastSyncedAt =
                         DateTimeOffset.UtcNow;
 
-                    if (productChanged || imagesChanged)
+                    bool listingChanged;
+                    if (listing is null)
+                    {
+                        listing = CreateListing(existingProduct, context.StoreId, source);
+                        await _listingRepository.AddAsync(workspaceId, listing, cancellationToken);
+                        listingChanged = true;
+                    }
+                    else
+                    {
+                        listingChanged = ApplyListingData(listing, existingProduct, source);
+                    }
+
+                    if (productChanged || imagesChanged || listingChanged)
                     {
                         existingProduct.UpdatedAt =
                             DateTime.UtcNow;
@@ -234,6 +312,11 @@ namespace Modaxa.Application.Services
                 }
                 else
                 {
+                    if (remoteListingMap.ContainsKey(shopierId))
+                    {
+                        throw new BusinessRuleException("Remote listing exists without a matching legacy catalog product.");
+                    }
+
                     var product = new Product
                     {
                         WorkspaceId = workspaceId,
@@ -248,6 +331,10 @@ namespace Modaxa.Application.Services
 
                     product.PublishedAt =
                         product.ShopierCreatedAt?.UtcDateTime;
+
+                    // Add both entities as one EF graph; the final SaveChanges
+                    // commits the product, its images and listing together.
+                    product.Listings.Add(CreateListing(product, context.StoreId, source));
 
                     await _productRepository.AddAsync(
                         workspaceId,
@@ -271,29 +358,30 @@ namespace Modaxa.Application.Services
         // URUN DOGRULAMA
 
         private static bool IsValidProduct(
-            ShopierProductDto source)
+            MarketplaceProductDto source)
         {
             const decimal maxPrice = 9999999999999999.99m;
 
             return
-                !string.IsNullOrWhiteSpace(source.Id) &&
-                source.Id.Trim().Length <= 100 &&
+                !string.IsNullOrWhiteSpace(source.ExternalProductId) &&
+                source.ExternalProductId.Trim().Length <= 100 &&
                 !string.IsNullOrWhiteSpace(source.Title) &&
                 source.Title.Trim().Length <= 250 &&
-                source.PriceData != null &&
-                source.PriceData.Price >= 0 &&
-                source.PriceData.Price <= maxPrice &&
-                source.PriceData.DiscountedPrice >= 0 &&
-                source.PriceData.DiscountedPrice <= maxPrice &&
-                source.PriceData.ShippingPrice >= 0 &&
-                source.PriceData.ShippingPrice <= maxPrice &&
-                source.StockQuantity >= 0 &&
-                source.PriceData.Currency is { Length: 3 } &&
-                source.PriceData.Currency.All(
+                source.Price >= 0 &&
+                source.Price <= maxPrice &&
+                (!source.HasDiscount || source.DiscountedPrice.HasValue) &&
+                (source.DiscountedPrice is null ||
+                    (source.DiscountedPrice.Value >= 0 && source.DiscountedPrice.Value <= maxPrice)) &&
+                source.ShippingPrice >= 0 &&
+                source.ShippingPrice <= maxPrice &&
+                source.Stock >= 0 &&
+                source.Currency is { Length: 3 } &&
+                source.Currency.All(
                     c => c >= 'A' && c <= 'Z') &&
-                (source.Url?.Length ?? 0) <= 2048 &&
-                (source.Type?.Length ?? 0) <= 50 &&
-                (source.StockStatus?.Length ?? 0) <= 50 &&
+                (source.ExternalProductUrl?.Length ?? 0) <= 2048 &&
+                !string.IsNullOrWhiteSpace(source.ProductType) &&
+                source.ProductType.Length <= 50 &&
+                (source.ExternalStatus?.Length ?? 0) <= 50 &&
                 (source.ShippingPayer?.Length ?? 0) <= 50;
         }
 
@@ -301,27 +389,15 @@ namespace Modaxa.Application.Services
 
         private static bool ApplyProductData(
             Product product,
-            ShopierProductDto source)
+            MarketplaceProductDto source)
         {
-            var priceData = source.PriceData;
-
-            var createdAt = ParseShopierDate(
-                source.DateCreated);
-
-            var updatedAt = ParseShopierDate(
-                source.DateUpdated);
-
-            var vatPercent = ParseVatPercent(
-                priceData.VatPercent);
-
-            decimal? discountedPrice = priceData.Discount
-                ? decimal.Round(priceData.DiscountedPrice, 2)
-                : null;
-
-            var price = decimal.Round(priceData.Price, 2);
-
-            var shippingPrice =
-                decimal.Round(priceData.ShippingPrice, 2);
+            var createdAt = source.ExternalCreatedAt;
+            var updatedAt = source.ExternalUpdatedAt;
+            var vatPercent = source.VatPercent;
+            decimal? discountedPrice = source.HasDiscount && source.DiscountedPrice.HasValue
+                ? decimal.Round(source.DiscountedPrice.Value, 2) : null;
+            var price = decimal.Round(source.Price, 2);
+            var shippingPrice = decimal.Round(source.ShippingPrice, 2);
 
             var name = source.Title.Trim();
 
@@ -332,12 +408,12 @@ namespace Modaxa.Application.Services
                 product.Name != name ||
                 product.Description != description ||
                 product.Price != price ||
-                product.Stock != source.StockQuantity ||
-                product.Currency != priceData.Currency ||
-                product.ShopierUrl != source.Url ||
-                product.ProductType != source.Type ||
-                product.ShopierStockStatus != source.StockStatus ||
-                product.HasDiscount != priceData.Discount ||
+                product.Stock != source.Stock ||
+                product.Currency != source.Currency ||
+                product.ShopierUrl != source.ExternalProductUrl ||
+                product.ProductType != source.ProductType ||
+                product.ShopierStockStatus != source.ExternalStatus ||
+                product.HasDiscount != source.HasDiscount ||
                 product.DiscountedPrice != discountedPrice ||
                 product.ShippingPrice != shippingPrice ||
                 product.VatPercent != vatPercent ||
@@ -352,14 +428,14 @@ namespace Modaxa.Application.Services
             product.Name = name;
             product.Description = description;
             product.Price = price;
-            product.Stock = source.StockQuantity;
-            product.Currency = priceData.Currency;
+            product.Stock = source.Stock;
+            product.Currency = source.Currency;
 
-            product.ShopierUrl = source.Url;
-            product.ProductType = source.Type;
-            product.ShopierStockStatus = source.StockStatus;
+            product.ShopierUrl = source.ExternalProductUrl;
+            product.ProductType = source.ProductType;
+            product.ShopierStockStatus = source.ExternalStatus;
 
-            product.HasDiscount = priceData.Discount;
+            product.HasDiscount = source.HasDiscount;
             product.DiscountedPrice = discountedPrice;
             product.ShippingPrice = shippingPrice;
             product.VatPercent = vatPercent;
@@ -382,18 +458,14 @@ namespace Modaxa.Application.Services
 
         private static bool SyncImages(
             Product product,
-            ShopierProductDto source)
+            MarketplaceProductDto source)
         {
             bool changed = false;
 
-            var remoteImages = (source.Media ?? new())
+            var remoteImages = (source.Images ?? new())
                 .Where(x =>
-                    string.Equals(
-                        x.Type,
-                        "image",
-                        StringComparison.OrdinalIgnoreCase) &&
-                    !string.IsNullOrWhiteSpace(x.Id) &&
-                    x.Id.Length <= 100 &&
+                    !string.IsNullOrWhiteSpace(x.ExternalMediaId) &&
+                    x.ExternalMediaId.Length <= 100 &&
                     !string.IsNullOrWhiteSpace(x.Url) &&
                     x.Url.Length <= 2048 &&
                     Uri.TryCreate(
@@ -403,7 +475,7 @@ namespace Modaxa.Application.Services
                     uri.Scheme == Uri.UriSchemeHttps)
                 .OrderBy(x => x.Placement)
                 .GroupBy(
-                    x => x.Id,
+                    x => x.ExternalMediaId!,
                     StringComparer.OrdinalIgnoreCase)
                 .Select(x => x.First())
                 .ToList();
@@ -419,7 +491,7 @@ namespace Modaxa.Application.Services
                 var fileName = GetFileName(remoteImage.Url);
 
                 if (imageMap.TryGetValue(
-                    remoteImage.Id, out var image))
+                    remoteImage.ExternalMediaId!, out var image))
                 {
                     if (image.RemoteUrl != remoteImage.Url ||
                         image.DisplayOrder != remoteImage.Placement ||
@@ -438,7 +510,7 @@ namespace Modaxa.Application.Services
                     var newImage = new ProductImage
                     {
                         ProductId = product.Id,
-                        ShopierMediaId = remoteImage.Id,
+                        ShopierMediaId = remoteImage.ExternalMediaId!,
                         FileName = fileName,
                         FilePath = null,
                         RemoteUrl = remoteImage.Url,
@@ -448,7 +520,7 @@ namespace Modaxa.Application.Services
 
                     product.Images.Add(newImage);
 
-                    imageMap.Add(remoteImage.Id, newImage);
+                    imageMap.Add(remoteImage.ExternalMediaId!, newImage);
 
                     changed = true;
                 }
@@ -461,7 +533,7 @@ namespace Modaxa.Application.Services
             if (!product.Images.Any(x => x.IsMainImage) &&
                 remoteImages.Count > 0)
             {
-                var firstImage = imageMap[remoteImages[0].Id];
+                var firstImage = imageMap[remoteImages[0].ExternalMediaId!];
 
                 firstImage.IsMainImage = true;
                 firstImage.UpdatedAt = DateTime.UtcNow;
@@ -492,56 +564,57 @@ namespace Modaxa.Application.Services
             return "image";
         }
 
-        // SHOPIER TARIH FORMATINI DONUSTUR
+        private static bool HasOverrides(ProductListing listing) =>
+            listing.TitleOverride is not null || listing.DescriptionOverride is not null ||
+            listing.PriceOverride.HasValue || listing.StockOverride.HasValue ||
+            listing.CurrencyOverride is not null;
 
-        private static DateTimeOffset? ParseShopierDate(
-            string? value)
+        private static ProductListing CreateListing(Product product, Guid storeId, MarketplaceProductDto source)
         {
-            if (string.IsNullOrWhiteSpace(value))
-                return null;
-
-            value = value.Trim();
-
-            // +0300 formatini +03:00 formatina cevir
-            if (value.Length >= 5 &&
-                (value[^5] == '+' || value[^5] == '-') &&
-                value[^4..].All(char.IsDigit))
+            var listing = new ProductListing
             {
-                value = value.Insert(value.Length - 2, ":");
-            }
-
-            if (DateTimeOffset.TryParse(
-                value,
-                CultureInfo.InvariantCulture,
-                DateTimeStyles.None,
-                out var date))
-            {
-                return date;
-            }
-
-            return null;
+                WorkspaceId = product.WorkspaceId,
+                ProductId = product.Id,
+                Product = product,
+                StoreId = storeId
+            };
+            ApplyListingData(listing, product, source);
+            return listing;
         }
 
-        // KDV DEGERINI DONUSTUR
-
-        private static decimal? ParseVatPercent(
-            string? value)
+        private static bool ApplyListingData(ProductListing listing, Product product, MarketplaceProductDto source)
         {
-            if (string.IsNullOrWhiteSpace(value))
-                return null;
+            var publishedAt = listing.PublishedAt ??
+                (product.PublishedAt.HasValue
+                    ? new DateTimeOffset(DateTime.SpecifyKind(product.PublishedAt.Value, DateTimeKind.Utc))
+                    : source.ExternalCreatedAt);
 
-            if (decimal.TryParse(
-                value,
-                NumberStyles.Number,
-                CultureInfo.InvariantCulture,
-                out var vat) &&
-                vat >= 0 &&
-                vat <= 100)
-            {
-                return decimal.Round(vat, 2);
-            }
+            bool changed = listing.ExternalProductId != source.ExternalProductId.Trim() ||
+                listing.ExternalProductUrl != source.ExternalProductUrl ||
+                listing.Status != ProductListingStatus.Published ||
+                listing.PublishedAt != publishedAt ||
+                listing.ExternalCreatedAt != source.ExternalCreatedAt ||
+                listing.ExternalUpdatedAt != source.ExternalUpdatedAt ||
+                listing.LastPublishError is not null;
 
-            return null;
+            listing.ExternalProductId = source.ExternalProductId.Trim();
+            listing.ExternalProductUrl = source.ExternalProductUrl;
+            listing.Status = ProductListingStatus.Published;
+            listing.PublishedAt = publishedAt;
+            listing.ExternalCreatedAt = source.ExternalCreatedAt;
+            listing.ExternalUpdatedAt = source.ExternalUpdatedAt;
+            listing.LastSyncedAt = DateTimeOffset.UtcNow;
+            listing.LastPublishError = null;
+            if (changed) listing.UpdatedAt = DateTime.UtcNow;
+            return changed;
+        }
+
+        private static async Task<SyncResultDto> RunLockedAsync(
+            Func<Task<SyncResultDto>> action, CancellationToken cancellationToken)
+        {
+            await SyncLock.WaitAsync(cancellationToken);
+            try { return await action(); }
+            finally { SyncLock.Release(); }
         }
     }
 }

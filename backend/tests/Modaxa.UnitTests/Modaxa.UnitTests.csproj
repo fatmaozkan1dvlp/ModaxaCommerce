@@ -26,6 +26,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Modaxa.Domain\Modaxa.Domain.csproj" />
     <ProjectReference Include="..\..\src\Modaxa.Application\Modaxa.Application.csproj" />
+    <ProjectReference Include="..\..\src\Modaxa.Infrastructure\Modaxa.Infrastructure.csproj" />
   </ItemGroup>
 
 </Project>

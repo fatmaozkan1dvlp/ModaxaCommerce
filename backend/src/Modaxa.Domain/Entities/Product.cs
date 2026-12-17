@@ -78,5 +78,8 @@ namespace Modaxa.Domain.Entities
         // Ürün fotoğrafları
         public ICollection<ProductImage> Images
         { get; set; } = new List<ProductImage>();
+
+        public ICollection<ProductListing> Listings
+        { get; set; }= new List<ProductListing>();
     }
 }

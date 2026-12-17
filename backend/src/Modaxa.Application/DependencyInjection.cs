@@ -30,6 +30,9 @@ namespace Modaxa.Application
             services.AddScoped<IWorkspaceService, 
                 WorkspaceService>();
 
+            services.AddScoped<IStoreService, 
+                StoreService>();
+
             return services;
         }
     }

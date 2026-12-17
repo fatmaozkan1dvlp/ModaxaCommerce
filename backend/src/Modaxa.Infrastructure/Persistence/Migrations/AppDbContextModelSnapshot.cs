@@ -389,6 +389,101 @@ namespace Modaxa.Infrastructure.Persistence.Migrations
                     b.ToTable("ProductImages", (string)null);
                 });
 
+            modelBuilder.Entity("Modaxa.Domain.Entities.ProductListing", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("CurrencyOverride")
+                        .HasMaxLength(3)
+                        .HasColumnType("nvarchar(3)");
+
+                    b.Property<string>("DescriptionOverride")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTimeOffset?>("ExternalCreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("ExternalProductId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("ExternalProductUrl")
+                        .HasMaxLength(2048)
+                        .HasColumnType("nvarchar(2048)");
+
+                    b.Property<DateTimeOffset?>("ExternalUpdatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("LastPublishError")
+                        .HasMaxLength(2000)
+                        .HasColumnType("nvarchar(2000)");
+
+                    b.Property<DateTimeOffset?>("LastSyncedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<decimal?>("PriceOverride")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<Guid>("ProductId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset?>("PublishedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("StockOverride")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("StoreId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("TitleOverride")
+                        .HasMaxLength(250)
+                        .HasColumnType("nvarchar(250)");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasAlternateKey("WorkspaceId", "Id");
+
+                    b.HasIndex("WorkspaceId", "ProductId", "StoreId")
+                        .IsUnique();
+
+                    b.HasIndex("WorkspaceId", "StoreId", "ExternalProductId")
+                        .IsUnique()
+                        .HasFilter("[ExternalProductId] IS NOT NULL");
+
+                    b.HasIndex("WorkspaceId", "StoreId", "Status");
+
+                    b.ToTable("ProductListings", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ProductListings_PriceOverride", "[PriceOverride] IS NULL OR [PriceOverride] > 0");
+
+                            t.HasCheckConstraint("CK_ProductListings_Status", "[Status] IN (0, 1, 2, 3, 4, 5, 6)");
+
+                            t.HasCheckConstraint("CK_ProductListings_StockOverride", "[StockOverride] IS NULL OR [StockOverride] >= 0");
+                        });
+                });
+
             modelBuilder.Entity("Modaxa.Domain.Entities.RefreshToken", b =>
                 {
                     b.Property<Guid>("Id")
@@ -447,6 +542,119 @@ namespace Modaxa.Infrastructure.Persistence.Migrations
                     b.HasIndex("UserId", "RevokedAt");
 
                     b.ToTable("RefreshTokens", (string)null);
+                });
+
+            modelBuilder.Entity("Modaxa.Domain.Entities.Store", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset?>("ConnectedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ExternalStoreId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTimeOffset?>("LastSyncedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<int>("Provider")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("int");
+
+                    b.Property<string>("StoreUrl")
+                        .HasMaxLength(2048)
+                        .HasColumnType("nvarchar(2048)");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("WorkspaceId", "IsActive");
+
+                    b.HasIndex("WorkspaceId", "Status");
+
+                    b.HasIndex("WorkspaceId", "Provider", "ExternalStoreId")
+                        .IsUnique()
+                        .HasFilter("[ExternalStoreId] IS NOT NULL");
+
+                    b.ToTable("Stores", (string)null);
+                });
+
+            modelBuilder.Entity("Modaxa.Domain.Entities.StoreCredential", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset?>("AccessTokenExpiresAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("EncryptedAccessToken")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("EncryptedRefreshToken")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTimeOffset?>("LastRefreshedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset?>("RefreshTokenExpiresAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<string>("Scope")
+                        .HasMaxLength(2000)
+                        .HasColumnType("nvarchar(2000)");
+
+                    b.Property<Guid>("StoreId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("TokenType")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("WorkspaceId", "StoreId")
+                        .IsUnique();
+
+                    b.ToTable("StoreCredentials", (string)null);
                 });
 
             modelBuilder.Entity("Modaxa.Domain.Entities.Workspace", b =>
@@ -711,6 +919,27 @@ namespace Modaxa.Infrastructure.Persistence.Migrations
                     b.Navigation("Product");
                 });
 
+            modelBuilder.Entity("Modaxa.Domain.Entities.ProductListing", b =>
+                {
+                    b.HasOne("Modaxa.Domain.Entities.Product", "Product")
+                        .WithMany("Listings")
+                        .HasForeignKey("WorkspaceId", "ProductId")
+                        .HasPrincipalKey("WorkspaceId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Modaxa.Domain.Entities.Store", "Store")
+                        .WithMany("Listings")
+                        .HasForeignKey("WorkspaceId", "StoreId")
+                        .HasPrincipalKey("WorkspaceId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Product");
+
+                    b.Navigation("Store");
+                });
+
             modelBuilder.Entity("Modaxa.Domain.Entities.RefreshToken", b =>
                 {
                     b.HasOne("Modaxa.Domain.Entities.RefreshToken", null)
@@ -723,6 +952,29 @@ namespace Modaxa.Infrastructure.Persistence.Migrations
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Modaxa.Domain.Entities.Store", b =>
+                {
+                    b.HasOne("Modaxa.Domain.Entities.Workspace", "Workspace")
+                        .WithMany("Stores")
+                        .HasForeignKey("WorkspaceId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Workspace");
+                });
+
+            modelBuilder.Entity("Modaxa.Domain.Entities.StoreCredential", b =>
+                {
+                    b.HasOne("Modaxa.Domain.Entities.Store", "Store")
+                        .WithOne("Credential")
+                        .HasForeignKey("Modaxa.Domain.Entities.StoreCredential", "WorkspaceId", "StoreId")
+                        .HasPrincipalKey("Modaxa.Domain.Entities.Store", "WorkspaceId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Store");
                 });
 
             modelBuilder.Entity("Modaxa.Domain.Entities.WorkspaceMember", b =>
@@ -753,7 +1005,16 @@ namespace Modaxa.Infrastructure.Persistence.Migrations
                 {
                     b.Navigation("Images");
 
+                    b.Navigation("Listings");
+
                     b.Navigation("ProductCategories");
+                });
+
+            modelBuilder.Entity("Modaxa.Domain.Entities.Store", b =>
+                {
+                    b.Navigation("Credential");
+
+                    b.Navigation("Listings");
                 });
 
             modelBuilder.Entity("Modaxa.Domain.Entities.Workspace", b =>
@@ -763,6 +1024,8 @@ namespace Modaxa.Infrastructure.Persistence.Migrations
                     b.Navigation("Members");
 
                     b.Navigation("Products");
+
+                    b.Navigation("Stores");
                 });
 #pragma warning restore 612, 618
         }

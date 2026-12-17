@@ -1,5 +1,6 @@
-﻿
-using Microsoft.AspNetCore.DataProtection;
+﻿using Microsoft.AspNetCore.DataProtection;
+using Modaxa.Application.Interfaces.Security;
+using Modaxa.Infrastructure.Security;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -11,6 +12,8 @@ using Modaxa.Application.Interfaces.Email;
 using Modaxa.Application.Interfaces.Integrations;
 using Modaxa.Application.Interfaces.Services;
 using Modaxa.Application.Interfaces.Authorization;
+using Modaxa.Application.Interfaces.Integrations.Marketplace;
+using Modaxa.Infrastructure.Integrations.Marketplace;
 using Modaxa.Infrastructure.Authorization;
 using Modaxa.Infrastructure.Services;
 using Modaxa.Infrastructure.Identity;
@@ -39,7 +42,26 @@ public static class DependencyInjection
         {
             options.UseSqlServer(connectionString);
         });
-        services.AddDataProtection();
+
+        var dataProtection = services.AddDataProtection()
+            .SetApplicationName("ModaxaCommerce");
+
+        if (OperatingSystem.IsWindows())
+        {
+            var keyDirectory = Path.Combine(
+                Environment.GetFolderPath(
+                    Environment.SpecialFolder.LocalApplicationData),
+                "ModaxaCommerce",
+                "DataProtectionKeys");
+
+            Directory.CreateDirectory(keyDirectory);
+
+            dataProtection
+                .PersistKeysToFileSystem(
+                    new DirectoryInfo(keyDirectory))
+                .ProtectKeysWithDpapi();
+        }
+
         // ASP.NET Core Identity
         services.AddIdentityCore<ApplicationUser>(options =>
         {
@@ -73,6 +95,17 @@ public static class DependencyInjection
 
         services.AddScoped<ICategoryRepository, CategoryRepository>();
 
+        services.AddScoped<IWorkspaceRepository, WorkspaceRepository>();
+
+        services.AddScoped<IStoreRepository, StoreRepository>();
+
+        services.AddScoped<IStoreCredentialRepository, StoreCredentialRepository>();
+
+        services.AddScoped<IProductListingRepository, ProductListingRepository>();
+
+
+        services.AddScoped<ICredentialEncryptionService, CredentialEncryptionService>();
+
         services.AddScoped<IAuthService, AuthService>();
 
         services.AddScoped<ITokenService, JwtTokenService>();
@@ -83,13 +116,23 @@ public static class DependencyInjection
 
         services.AddScoped<ISessionLockService, SessionLockService>();
 
-        services.AddScoped<IWorkspaceRepository, WorkspaceRepository>();
-
         services.AddScoped<IWorkspaceMemberService, WorkspaceMemberService>();
 
         services.AddScoped<IWorkspaceAuthorizationService, WorkspaceAuthorizationService>();
 
         services.AddScoped<ILegacyShopierAccessService, LegacyShopierAccessService>();
+
+        services.AddScoped<LegacyShopierStoreGuard>();
+
+        services.AddScoped<ILegacyShopierStoreContextResolver, LegacyShopierStoreContextResolver>();
+
+        services.AddScoped<
+            IMarketplaceProvider,
+            ShopierMarketplaceProvider>();
+
+        services.AddScoped<
+            IMarketplaceProviderFactory,
+            MarketplaceProviderFactory>();
 
 
         services.Configure<AuthOptions>(

@@ -1,9 +1,11 @@
-﻿using Modaxa.Application.DTOs.Products;
+﻿using Modaxa.Application.DTOs.Marketplace;
+using Modaxa.Application.DTOs.Products;
 using Modaxa.Application.DTOs.Shopier;
-using Modaxa.Application.Interfaces.Repositories;
-using Modaxa.Application.Interfaces.Integrations;
-using Modaxa.Application.Interfaces.Services;
 using Modaxa.Application.Interfaces.Authorization;
+using Modaxa.Application.Interfaces.Integrations;
+using Modaxa.Application.Interfaces.Integrations.Marketplace;
+using Modaxa.Application.Interfaces.Repositories;
+using Modaxa.Application.Interfaces.Services;
 using Modaxa.Domain.Entities;
 using Modaxa.Domain.Enums;
 using Modaxa.Domain.Exceptions;
@@ -13,29 +15,55 @@ using System.Text;
 
 namespace Modaxa.Application.Services
 {
-    public class ProductPublishService : IProductPublishService
+    public sealed class ProductPublishService : IProductPublishService
     {
-        private readonly IProductRepository _productRepository;
-        private readonly IShopierClient _shopierClient;
-        private readonly ILegacyShopierAccessService _shopierAccess;
+        private readonly IProductRepository _products;
+        private readonly IProductListingRepository _listings;
+        private readonly IStoreRepository _stores;
+        private readonly IMarketplaceProviderFactory _factory;
+        private readonly ILegacyShopierStoreContextResolver _resolver;
+        private readonly ILegacyShopierAccessService _access;
 
-        private static readonly SemaphoreSlim PublishLock =
-            new(1, 1);
+        private static readonly SemaphoreSlim PublishLock = new(1, 1);
 
         public ProductPublishService(
-            IProductRepository productRepository,
-            IShopierClient shopierClient,
-            ILegacyShopierAccessService shopierAccess)
+            IProductRepository products,
+            IProductListingRepository listings,
+            IStoreRepository stores,
+            IMarketplaceProviderFactory factory,
+            ILegacyShopierStoreContextResolver resolver,
+            ILegacyShopierAccessService access)
         {
-            _productRepository = productRepository;
-            _shopierClient = shopierClient;
-            _shopierAccess = shopierAccess;
+            _products = products;
+            _listings = listings;
+            _stores = stores;
+            _factory = factory;
+            _resolver = resolver;
+            _access = access;
         }
 
-
+        // Eski endpoint: StoreId yapılandırmadan alınır.
         public async Task<ProductPublishResultDto?> PublishAsync(
             Guid workspaceId,
             Guid userId,
+            Guid productId,
+            CancellationToken cancellationToken = default)
+        {
+            var context = _resolver.Resolve(workspaceId);
+
+            return await PublishAsync(
+                workspaceId,
+                userId,
+                context.StoreId,
+                productId,
+                cancellationToken);
+        }
+
+        // Yeni endpoint: StoreId açıkça belirtilir.
+        public async Task<ProductPublishResultDto?> PublishAsync(
+            Guid workspaceId,
+            Guid userId,
+            Guid storeId,
             Guid productId,
             CancellationToken cancellationToken = default)
         {
@@ -43,13 +71,17 @@ namespace Modaxa.Application.Services
 
             try
             {
-                await _shopierAccess.EnsureAccessAsync(
+                await _access.EnsureAccessAsync(
                     workspaceId,
                     userId,
                     cancellationToken);
 
-                return await PublishInternalAsync(
+                var context = _resolver.Resolve(
                     workspaceId,
+                    storeId);
+
+                return await PublishCoreAsync(
+                    context,
                     productId,
                     cancellationToken);
             }
@@ -59,127 +91,158 @@ namespace Modaxa.Application.Services
             }
         }
 
-
-        private async Task<ProductPublishResultDto?>
-            PublishInternalAsync(
-            Guid workspaceId,
+        private async Task<ProductPublishResultDto?> PublishCoreAsync(
+            MarketplaceStoreContext context,
             Guid productId,
             CancellationToken cancellationToken)
         {
-            var product = await _productRepository
-                .GetByIdAsync(
-                    workspaceId,
-                    productId,
-                    cancellationToken);
+            var store = await _stores.GetByIdAsync(
+                context.WorkspaceId,
+                context.StoreId,
+                cancellationToken);
+
+            if (store is null || !store.IsActive)
+            {
+                throw new KeyNotFoundException(
+                    "Active store was not found.");
+            }
+
+            if (store.Provider != context.Provider)
+            {
+                throw new BusinessRuleException(
+                    "Store provider does not match.");
+            }
+
+            var provider = _factory.GetProvider(store.Provider);
+
+            if (!provider.Capabilities.SupportsProductCreate)
+            {
+                throw new BusinessRuleException(
+                    "Provider does not support product creation.");
+            }
+
+            var product = await _products.GetByIdAsync(
+                context.WorkspaceId,
+                productId,
+                cancellationToken);
 
             if (product is null)
-            {
                 return null;
+
+            var existingListing =
+                await _listings.GetByProductAndStoreAsync(
+                    context.WorkspaceId,
+                    productId,
+                    context.StoreId,
+                    cancellationToken);
+
+            if (existingListing is not null)
+            {
+                throw new BusinessRuleException(
+                    "Product already has a listing for this store. " +
+                    "Existing listings cannot be published again.");
             }
 
             ValidateProduct(product);
 
-            var request = CreateShopierRequest(product);
+            var listing = new ProductListing
+            {
+                WorkspaceId = context.WorkspaceId,
+                StoreId = context.StoreId,
+                ProductId = product.Id,
+                Status = ProductListingStatus.Publishing
+            };
 
-            // API isteginden once durumu kaydet
+            var request = CreateRequest(
+                product,
+                listing.Id);
+
+            // Önce yerel durumu kaydet.
+            // Product ve ProductListing aynı DbContext
+            // üzerinden tek SaveChanges ile yazılır.
+            await _listings.AddAsync(
+                context.WorkspaceId,
+                listing,
+                cancellationToken);
+
             product.Status = ProductStatus.Publishing;
             product.LastPublishError = null;
             product.UpdatedAt = DateTime.UtcNow;
 
-            await _productRepository.SaveChangesAsync(
-                cancellationToken);
+            await _products.SaveChangesAsync(cancellationToken);
 
-            ShopierProductDto response;
+            MarketplacePublishResultDto remoteResult;
 
             try
             {
-                response = await _shopierClient
-                    .CreateProductAsync(
-                        request,
-                        cancellationToken);
+                remoteResult = await provider.CreateProductAsync(
+                    context,
+                    request,
+                    cancellationToken);
             }
             catch (Exception)
             {
-                // Urunun Shopier'de olusup olusmadigi
-                // kesin olarak bilinmiyor.
-                // Otomatik tekrar gonderme yapilmaz.
-
-                product.LastPublishError =
-                    "Shopier publish result requires verification.";
-
-                product.UpdatedAt = DateTime.UtcNow;
-
-                await _productRepository.SaveChangesAsync(
-                    CancellationToken.None);
-
-                return new ProductPublishResultDto
+                // Uzak tarafta işlem başarılı olmuş olabilir.
+                // Otomatik tekrar gönderim yasak.
+                remoteResult = new MarketplacePublishResultDto
                 {
-                    ProductId = product.Id,
-                    Success = false,
-                    RequiresReview = true,
-                    Status = product.Status,
-                    Message = product.LastPublishError
+                    Outcome = MarketplacePublishOutcome.RequiresReview,
+                    ErrorCode = "PUBLISH_OUTCOME_UNKNOWN",
+                    Message =
+                        "Remote publishing result requires verification."
                 };
             }
 
+            ApplyPublishResult(
+                product,
+                listing,
+                remoteResult);
 
-            product.ShopierProductId = response.Id;
-            product.ShopierUrl = response.Url;
-            product.ShopierStockStatus = response.StockStatus;
+            // İstek iptal edilmiş olsa bile uzak işlem
+            // sonucunu kaydetmeyi dene.
+            await _products.SaveChangesAsync(CancellationToken.None);
 
-            product.ProductType = response.Type;
-            product.Stock = response.StockQuantity;
-            product.Currency = response.PriceData.Currency;
-            product.Price = response.PriceData.Price;
+            return CreateResult(product, listing);
+        }
 
-            product.HasDiscount = response.PriceData.Discount;
-
-            product.DiscountedPrice = response.PriceData.Discount
-                ? response.PriceData.DiscountedPrice
-                : null;
-
-            product.ShippingPrice = response.PriceData.ShippingPrice;
-            product.ShippingPayer = response.ShippingPayer;
-            product.DispatchDuration = response.DispatchDuration;
-            product.CustomListing = response.CustomListing;
-            product.CustomNote = response.CustomNote;
-
-            product.ShopierCreatedAt =
-                ParseShopierDate(response.DateCreated);
-
-            product.ShopierUpdatedAt =
-                ParseShopierDate(response.DateUpdated);
-
-            product.LastSyncedAt = DateTimeOffset.UtcNow;
-
-            SyncPublishedImages(product, response);
-
-
-            product.Status = ProductStatus.Published;
-            product.PublishedAt = DateTime.UtcNow;
-            product.UpdatedAt = DateTime.UtcNow;
-            product.LastPublishError = null;
-
-            // Istek iptal edilse bile basarili uzak
-            // islem sonucunu yerel veritabanina kaydet
-            await _productRepository.SaveChangesAsync(
-                CancellationToken.None);
-
-            return new ProductPublishResultDto
+        private static MarketplaceCreateProductDto CreateRequest(
+            Product product,
+            Guid listingId)
+        {
+            return new MarketplaceCreateProductDto
             {
                 ProductId = product.Id,
-                Success = true,
-                RequiresReview = false,
-                ShopierProductId = product.ShopierProductId,
-                ShopierUrl = product.ShopierUrl,
-                Status = product.Status,
-                PublishedAt = product.PublishedAt,
-                Message = "Product published successfully."
+                ListingId = listingId,
+                Title = product.Name,
+                Description = product.Description,
+                SKU = product.SKU,
+                Price = product.Price,
+                Stock = product.Stock,
+                Currency = product.Currency,
+                ProductType = product.ProductType,
+
+                Images = product.Images
+                    .OrderByDescending(x => x.IsMainImage)
+                    .ThenBy(x => x.DisplayOrder)
+                    .Select((image, index) =>
+                        new MarketplaceImageDto
+                        {
+                            Url = image.RemoteUrl!,
+                            Placement = index + 1,
+                            IsMainImage = index == 0
+                        })
+                    .ToList()
             };
         }
 
         private static void ValidateProduct(Product product)
         {
+            if (product.Status != ProductStatus.Draft)
+            {
+                throw new BusinessRuleException(
+                    "Only draft products can be published.");
+            }
+
             if (!string.IsNullOrWhiteSpace(
                 product.ShopierProductId))
             {
@@ -187,187 +250,257 @@ namespace Modaxa.Application.Services
                     "Product is already linked to Shopier.");
             }
 
-            if (product.Status != ProductStatus.Draft)
-            {
-                throw new BusinessRuleException(
-                    "Only draft products can be published.");
-            }
-
             if (string.IsNullOrWhiteSpace(product.Name) ||
-                product.Name.Length > 250)
+                product.Name.Trim().Length > 250)
             {
                 throw new BusinessRuleException(
-                    "Product name is invalid.");
+                    "Invalid product name.");
             }
 
-            if (product.Price <= 0)
+            if (product.Price <= 0 ||
+                product.Price > 9999999999999999.99m ||
+                decimal.Round(product.Price, 2) != product.Price)
             {
                 throw new BusinessRuleException(
-                    "Product price must be greater than zero.");
+                    "Invalid product price.");
             }
 
             if (product.Stock < 0)
             {
                 throw new BusinessRuleException(
-                    "Product stock cannot be negative.");
+                    "Invalid product stock.");
             }
 
             if (product.Currency != "TRY")
             {
                 throw new BusinessRuleException(
-                    "Only TRY currency is currently supported.");
+                    "Only TRY is currently supported.");
             }
 
             if (product.ProductType != "physical")
             {
                 throw new BusinessRuleException(
-                    "Only physical products are currently supported.");
+                    "Only physical products are supported.");
             }
 
-            if (product.Images.Count == 0)
+            if (product.Images.Count is < 1 or > 5)
             {
                 throw new BusinessRuleException(
-                    "Product must contain at least one image.");
-            }
-
-            if (product.Images.Count > 5)
-            {
-                throw new BusinessRuleException(
-                    "Product cannot contain more than five images.");
+                    "Product requires between 1 and 5 images.");
             }
 
             foreach (var image in product.Images)
             {
                 if (string.IsNullOrWhiteSpace(image.RemoteUrl) ||
+                    image.RemoteUrl.Length > 2048 ||
                     !Uri.TryCreate(
                         image.RemoteUrl,
                         UriKind.Absolute,
                         out var uri) ||
-                    uri.Scheme != Uri.UriSchemeHttps)
+                    uri.Scheme != Uri.UriSchemeHttps ||
+                    string.IsNullOrWhiteSpace(uri.Host) ||
+                    !string.IsNullOrEmpty(uri.UserInfo))
                 {
                     throw new BusinessRuleException(
-                        "All product images must have valid HTTPS URLs.");
+                        "All images must have valid HTTPS URLs.");
                 }
             }
         }
 
-        private static ShopierCreateProductDto CreateShopierRequest(
-            Product product)
+        private static void ApplyPublishResult(
+            Product product,
+            ProductListing listing,
+            MarketplacePublishResultDto result)
         {
-            var media = product.Images
-                .OrderByDescending(x => x.IsMainImage)
-                .ThenBy(x => x.DisplayOrder)
-                .Select((image, index) =>
-                    new ShopierCreateMediaDto
-                    {
-                        Type = "image",
-                        Url = image.RemoteUrl!,
-                        Placement = index + 1
-                    })
-                .ToList();
+            var now = DateTimeOffset.UtcNow;
 
-            return new ShopierCreateProductDto
+            if (result.Outcome == MarketplacePublishOutcome.Published &&
+                !string.IsNullOrWhiteSpace(result.ExternalProductId) &&
+                result.ExternalProductId.Length <= 100)
             {
-                Title = product.Name,
-                Description = product.Description,
-                Type = product.ProductType,
+                listing.Status = ProductListingStatus.Published;
+                listing.ExternalProductId = result.ExternalProductId;
+                listing.ExternalProductUrl = result.ExternalProductUrl;
+                listing.PublishedAt = now;
+                listing.LastSyncedAt = now;
+                listing.ExternalCreatedAt =
+                    result.Product?.ExternalCreatedAt;
+                listing.ExternalUpdatedAt =
+                    result.Product?.ExternalUpdatedAt;
+                listing.LastPublishError = null;
 
-                Media = media,
+                product.Status = ProductStatus.Published;
+                product.ShopierProductId = result.ExternalProductId;
+                product.ShopierUrl = result.ExternalProductUrl;
+                product.PublishedAt = now.UtcDateTime;
+                product.LastSyncedAt = now;
+                product.LastPublishError = null;
 
-                PriceData = new ShopierCreatePriceDataDto
+                if (result.Product is not null)
                 {
-                    Currency = product.Currency,
-                    Price = product.Price
-                },
+                    ApplyRemoteProductData(
+                        product,
+                        result.Product);
 
-                StockQuantity = product.Stock,
-                ShippingPayer = "sellerPays",
-                DispatchDuration = 3,
-                CustomListing = false
-            };
-        }
-
-
-        private static DateTimeOffset? ParseShopierDate(
-            string? value)
-        {
-            if (string.IsNullOrWhiteSpace(value))
-                return null;
-
-            value = System.Text.RegularExpressions.Regex.Replace(
-                value,
-                @"([+-]\d{2})(\d{2})$",
-                "$1:$2");
-
-            if (DateTimeOffset.TryParse(
-                value,
-                System.Globalization.CultureInfo.InvariantCulture,
-                System.Globalization.DateTimeStyles.None,
-                out var result))
+                    SyncPublishedImages(
+                        product,
+                        result.Product.Images);
+                }
+            }
+            else if (result.Outcome == MarketplacePublishOutcome.Rejected)
             {
-                return result;
+                listing.Status = ProductListingStatus.Failed;
+                product.Status = ProductStatus.Failed;
+
+                listing.LastPublishError =
+                    Shorten(result.Message ?? "Publishing rejected.");
+
+                product.LastPublishError =
+                    listing.LastPublishError;
+            }
+            else if (result.Outcome == MarketplacePublishOutcome.Accepted)
+            {
+                listing.Status = ProductListingStatus.Pending;
+                product.Status = ProductStatus.Pending;
+
+                listing.LastPublishError =
+                    "Remote publishing is pending verification.";
+
+                product.LastPublishError =
+                    listing.LastPublishError;
+            }
+            else
+            {
+                listing.Status = ProductListingStatus.RequiresReview;
+
+                // Eski senkronizasyonun bu ürünü
+                // yanlışlıkla değiştirmesini engelle.
+                product.Status = ProductStatus.Publishing;
+
+                listing.LastPublishError =
+                    "Remote publishing outcome is unknown. " +
+                    "Manual verification is required.";
+
+                product.LastPublishError =
+                    listing.LastPublishError;
             }
 
-            return null;
+            product.UpdatedAt = DateTime.UtcNow;
+            listing.UpdatedAt = DateTime.UtcNow;
         }
 
+        private static void ApplyRemoteProductData(
+            Product product,
+            MarketplaceProductDto remote)
+        {
+            product.ShopierStockStatus = remote.ExternalStatus;
+            product.ProductType = remote.ProductType;
+            product.Stock = remote.Stock;
+            product.Currency = remote.Currency;
+            product.Price = remote.Price;
+
+            product.HasDiscount = remote.HasDiscount;
+            product.DiscountedPrice = remote.HasDiscount
+                ? remote.DiscountedPrice
+                : null;
+
+            product.ShippingPrice = remote.ShippingPrice;
+            product.VatPercent = remote.VatPercent;
+            product.ShippingPayer = remote.ShippingPayer;
+            product.DispatchDuration = remote.DispatchDuration;
+            product.CustomListing = remote.CustomListing;
+            product.CustomNote = remote.CustomNote;
+            product.ShopierCreatedAt = remote.ExternalCreatedAt;
+            product.ShopierUpdatedAt = remote.ExternalUpdatedAt;
+        }
 
         private static void SyncPublishedImages(
             Product product,
-            ShopierProductDto response)
+            IReadOnlyList<MarketplaceImageDto> remoteImages)
         {
             var localImages = product.Images
                 .OrderByDescending(x => x.IsMainImage)
                 .ThenBy(x => x.DisplayOrder)
                 .ToList();
 
-            var remoteImages = response.Media
-                .Where(x => x.Type == "image")
+            var images = remoteImages
                 .OrderBy(x => x.Placement)
                 .ToList();
 
-            if (localImages.Count != remoteImages.Count)
+            if (localImages.Count != images.Count)
                 return;
 
-            var expectedPlacements = Enumerable.Range(
-                1, localImages.Count);
-
-            if (!remoteImages.Select(x => x.Placement)
-                .SequenceEqual(expectedPlacements))
+            if (!images.Select(x => x.Placement)
+                .SequenceEqual(
+                    Enumerable.Range(1, images.Count)))
             {
                 return;
             }
 
-            if (remoteImages.Any(x =>
-                string.IsNullOrWhiteSpace(x.Id) ||
-                x.Id.Length > 100 ||
+            if (images.Any(x =>
+                string.IsNullOrWhiteSpace(x.ExternalMediaId) ||
+                x.ExternalMediaId.Length > 100 ||
                 string.IsNullOrWhiteSpace(x.Url) ||
                 x.Url.Length > 2048 ||
                 !Uri.TryCreate(
-                    x.Url, UriKind.Absolute, out var uri) ||
+                    x.Url,
+                    UriKind.Absolute,
+                    out var uri) ||
                 uri.Scheme != Uri.UriSchemeHttps))
             {
                 return;
             }
 
-            if (remoteImages.Select(x => x.Id)
-                .Distinct().Count() != remoteImages.Count)
+            if (images.Select(x => x.ExternalMediaId)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Count() != images.Count)
             {
                 return;
             }
 
-            for (int i = 0; i < localImages.Count; i++)
+            for (var index = 0; index < images.Count; index++)
             {
-                var localImage = localImages[i];
-                var remoteImage = remoteImages[i];
+                var local = localImages[index];
+                var remote = images[index];
 
-                localImage.ShopierMediaId = remoteImage.Id;
-                localImage.RemoteUrl = remoteImage.Url;
-                localImage.DisplayOrder = i + 1;
-
-                localImage.UpdatedAt = DateTime.UtcNow;
+                local.ShopierMediaId = remote.ExternalMediaId;
+                local.RemoteUrl = remote.Url;
+                local.DisplayOrder = index + 1;
+                local.UpdatedAt = DateTime.UtcNow;
             }
         }
 
+        private static ProductPublishResultDto CreateResult(
+            Product product,
+            ProductListing listing)
+        {
+            var success =
+                listing.Status == ProductListingStatus.Published;
+
+            var requiresReview =
+                listing.Status == ProductListingStatus.RequiresReview ||
+                listing.Status == ProductListingStatus.Pending;
+
+            return new ProductPublishResultDto
+            {
+                ProductId = product.Id,
+                Success = success,
+                RequiresReview = requiresReview,
+                ShopierProductId = listing.ExternalProductId,
+                ShopierUrl = listing.ExternalProductUrl,
+                Status = product.Status,
+                PublishedAt = product.PublishedAt,
+                Message = success
+                    ? "Product published successfully."
+                    : listing.LastPublishError
+            };
+        }
+
+        private static string Shorten(string value)
+        {
+            return value.Length <= 2000
+                ? value
+                : value[..2000];
+        }
     }
 }

@@ -36,6 +36,14 @@ namespace Modaxa.Infrastructure.Persistence
         public DbSet<WorkspaceMember> WorkspaceMembers
             => Set<WorkspaceMember>();
 
+        public DbSet<Store> Stores => Set<Store>();
+
+        public DbSet<StoreCredential> StoreCredentials
+            => Set<StoreCredential>();
+
+        public DbSet<ProductListing> ProductListings
+            => Set<ProductListing>();
+
         protected override void OnModelCreating(
             ModelBuilder modelBuilder)
         {
