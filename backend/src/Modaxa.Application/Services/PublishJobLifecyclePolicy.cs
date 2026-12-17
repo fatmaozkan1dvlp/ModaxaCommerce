@@ -16,7 +16,12 @@ public static class PublishJobLifecyclePolicy
         if (result.Outcome == MarketplacePublishOutcome.Published &&
             !string.IsNullOrWhiteSpace(result.ExternalProductId) &&
             result.ExternalProductId.Length <= 150 &&
-            (result.ExternalProductUrl?.Length ?? 0) <= 2048)
+            (string.IsNullOrWhiteSpace(result.ExternalProductUrl) ||
+                (result.ExternalProductUrl.Length <= 2048 &&
+                 Uri.TryCreate(result.ExternalProductUrl, UriKind.Absolute,
+                     out var uri) &&
+                 uri.Scheme == Uri.UriSchemeHttps &&
+                 string.IsNullOrWhiteSpace(uri.UserInfo))))
         {
             return new PublishJobResolution(
                 PublishJobStatus.Completed,
