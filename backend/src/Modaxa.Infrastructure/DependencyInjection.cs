@@ -101,6 +101,8 @@ public static class DependencyInjection
 
         services.AddScoped<IStoreCredentialRepository, StoreCredentialRepository>();
 
+        services.AddScoped<IStoreOAuthCredentialWriter, StoreOAuthCredentialWriter>();
+
         services.AddScoped<IProductListingRepository, ProductListingRepository>();
 
         services.AddScoped<IPublishJobService, PublishJobService>();
