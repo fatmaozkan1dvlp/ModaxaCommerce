@@ -159,22 +159,20 @@ public static class DependencyInjection
                     .GetRequiredService<IOptions<ShopierOptions>>()
                     .Value;
 
-                if (string.IsNullOrWhiteSpace(
-                    options.AccessToken))
-                {
-                    throw new InvalidOperationException(
-                        "Shopier access token not found.");
-                }
-
+                // Never require a legacy PAT just to resolve provider metadata.
+                // ShopierClient rejects actual requests when no PAT is configured.
                 client.BaseAddress = new Uri(options.BaseUrl);
 
                 client.Timeout = TimeSpan.FromSeconds(
                     options.TimeoutSeconds);
 
-                client.DefaultRequestHeaders.Authorization =
-                    new AuthenticationHeaderValue(
-                        "Bearer",
-                        options.AccessToken);
+                if (!string.IsNullOrWhiteSpace(options.AccessToken))
+                {
+                    client.DefaultRequestHeaders.Authorization =
+                        new AuthenticationHeaderValue(
+                            "Bearer",
+                            options.AccessToken);
+                }
 
                 client.DefaultRequestHeaders.Accept.Add(
                     new MediaTypeWithQualityHeaderValue(
