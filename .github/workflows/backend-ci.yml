@@ -7,6 +7,10 @@ on:
       - 'feature/**'
   pull_request:
 
+concurrency:
+  group: backend-ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-and-test:
     runs-on: windows-latest
@@ -29,3 +33,16 @@ jobs:
 
       - name: Run tests
         run: dotnet test backend/ModaxaCommerce.sln --no-build
+
+      - name: Restore EF CLI
+        working-directory: backend
+        run: dotnet tool restore
+
+      - name: Check EF model has no pending migration drift
+        working-directory: backend
+        env:
+          ConnectionStrings__DefaultConnection: 'Server=(localdb)\\MSSQLLocalDB;Database=ModaxaCiModelOnly;Trusted_Connection=True;TrustServerCertificate=True'
+          Jwt__SecretKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
+          Jwt__Issuer: 'ModaxaCommerce.CI'
+          Jwt__Audience: 'ModaxaCommerce.CI'
+        run: dotnet ef migrations has-pending-model-changes --project src/Modaxa.Infrastructure --startup-project src/Modaxa.API --no-build
