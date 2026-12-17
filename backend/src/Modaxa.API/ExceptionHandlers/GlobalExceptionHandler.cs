@@ -46,6 +46,15 @@ namespace Modaxa.API.ExceptionHandlers
                     "A concurrent database operation failed."
                 ),
 
+                DbUpdateException
+                {
+                    InnerException: SqlException sqlException
+                } when sqlException.Number is 2601 or 2627 => (
+                    StatusCodes.Status409Conflict,
+                    "Duplicate resource",
+                    "The resource already exists or is being processed."
+                ),
+
                 DbUpdateConcurrencyException => (
                     StatusCodes.Status409Conflict,
                     "Concurrency conflict",
