@@ -103,6 +103,8 @@ public static class DependencyInjection
 
         services.AddScoped<IProductListingRepository, ProductListingRepository>();
 
+        services.AddScoped<IPublishJobService, PublishJobService>();
+
 
         services.AddScoped<ICredentialEncryptionService, CredentialEncryptionService>();
 
