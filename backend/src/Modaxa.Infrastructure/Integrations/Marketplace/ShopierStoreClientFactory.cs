@@ -43,7 +43,8 @@ public sealed class ShopierStoreClientFactory(
 
         if (store is null || !store.IsActive ||
             store.WorkspaceId != context.WorkspaceId ||
-            store.Provider != MarketplaceProvider.Shopier)
+            store.Provider != MarketplaceProvider.Shopier ||
+            store.Status != StoreStatus.Connected)
         {
             throw new UnauthorizedAccessException(
                 "Store is inactive, missing or belongs to a different workspace.");

@@ -68,7 +68,8 @@ namespace Modaxa.Infrastructure.Integrations.Marketplace
 
             if (store is null ||
                 !store.IsActive ||
-                store.Provider != MarketplaceProvider.Shopier)
+                store.Provider != MarketplaceProvider.Shopier ||
+                store.Status != StoreStatus.Connected)
             {
                 throw new UnauthorizedAccessException(
                     "Invalid or inactive Shopier store.");
