@@ -100,6 +100,8 @@ namespace Modaxa.Infrastructure.Integrations.Shopier
             ShopierCreateProductDto product,
             CancellationToken cancellationToken = default)
         {
+            EnsureConfigured();
+
             using var response = await _httpClient.PostAsJsonAsync(
                 "products",
                 product,
@@ -122,10 +124,26 @@ namespace Modaxa.Infrastructure.Integrations.Shopier
         }
 
 
+        private void EnsureConfigured()
+        {
+            var auth = _httpClient.DefaultRequestHeaders.Authorization;
+
+            if (auth is null ||
+                !string.Equals(auth.Scheme, "Bearer", StringComparison.OrdinalIgnoreCase) ||
+                string.IsNullOrWhiteSpace(auth.Parameter))
+            {
+                throw new InvalidOperationException(
+                    "Legacy Shopier PAT is not configured. " +
+                    "This client cannot make an API request without credentials.");
+            }
+        }
+
         private async Task<T> GetAsync<T>(
             string endpoint,
             CancellationToken cancellationToken)
         {
+            EnsureConfigured();
+
             using var response = await _httpClient.GetAsync(
                 endpoint,
                 cancellationToken);
