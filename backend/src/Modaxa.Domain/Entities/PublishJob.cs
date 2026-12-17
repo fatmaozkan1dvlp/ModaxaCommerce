@@ -22,6 +22,9 @@ public sealed class PublishJob : BaseEntity
 
     public PublishJobStatus Status { get; set; } = PublishJobStatus.Queued;
 
+    public Guid? LeaseId { get; set; }
+    public DateTimeOffset? LeaseExpiresAt { get; set; }
+
     public int AttemptCount { get; set; }
     public DateTimeOffset? StartedAt { get; set; }
     public DateTimeOffset? FinishedAt { get; set; }
