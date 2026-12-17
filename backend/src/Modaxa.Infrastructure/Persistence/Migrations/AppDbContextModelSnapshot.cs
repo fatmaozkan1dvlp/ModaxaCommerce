@@ -464,6 +464,7 @@ namespace Modaxa.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.HasAlternateKey("WorkspaceId", "Id");
+                    b.HasAlternateKey("WorkspaceId", "Id", "ProductId", "StoreId");
 
                     b.HasIndex("WorkspaceId", "ProductId", "StoreId")
                         .IsUnique();
@@ -482,6 +483,42 @@ namespace Modaxa.Infrastructure.Persistence.Migrations
 
                             t.HasCheckConstraint("CK_ProductListings_StockOverride", "[StockOverride] IS NULL OR [StockOverride] >= 0");
                         });
+                });
+
+            modelBuilder.Entity("Modaxa.Domain.Entities.PublishJob", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uniqueidentifier");
+                    b.Property<int>("AttemptCount").HasColumnType("int");
+                    b.Property<Guid>("ClientRequestId").HasColumnType("uniqueidentifier");
+                    b.Property<DateTime>("CreatedAt").HasColumnType("datetime2");
+                    b.Property<DateTimeOffset?>("FinishedAt").HasColumnType("datetimeoffset");
+                    b.Property<string>("LastErrorCode").HasMaxLength(100).HasColumnType("nvarchar(100)");
+                    b.Property<string>("LastErrorMessage").HasMaxLength(2000).HasColumnType("nvarchar(2000)");
+                    b.Property<Guid>("ProductId").HasColumnType("uniqueidentifier");
+                    b.Property<Guid>("ProductListingId").HasColumnType("uniqueidentifier");
+                    b.Property<Guid>("RequestedByUserId").HasColumnType("uniqueidentifier");
+                    b.Property<string>("RemoteOperationId").HasMaxLength(150).HasColumnType("nvarchar(150)");
+                    b.Property<string>("RemoteProductId").HasMaxLength(150).HasColumnType("nvarchar(150)");
+                    b.Property<byte[]>("RowVersion").IsConcurrencyToken().IsRequired().ValueGeneratedOnAddOrUpdate().HasColumnType("rowversion");
+                    b.Property<DateTimeOffset?>("StartedAt").HasColumnType("datetimeoffset");
+                    b.Property<int>("Status").HasColumnType("int");
+                    b.Property<Guid>("StoreId").HasColumnType("uniqueidentifier");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("datetime2");
+                    b.Property<Guid>("WorkspaceId").HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+                    b.HasAlternateKey("WorkspaceId", "Id");
+                    b.HasIndex("Status", "CreatedAt");
+                    b.HasIndex("WorkspaceId", "ProductListingId").IsUnique().HasFilter("[Status] IN (0, 1, 4)");
+                    b.HasIndex("WorkspaceId", "ProductListingId", "ProductId", "StoreId");
+                    b.HasIndex("WorkspaceId", "StoreId", "ClientRequestId").IsUnique();
+                    b.HasIndex("WorkspaceId", "StoreId", "Status", "CreatedAt");
+
+                    b.ToTable("PublishJobs", null, t =>
+                    {
+                        t.HasCheckConstraint("CK_PublishJobs_Attempts", "[AttemptCount] >= 0");
+                        t.HasCheckConstraint("CK_PublishJobs_Status", "[Status] IN (0, 1, 2, 3, 4, 5)");
+                    });
                 });
 
             modelBuilder.Entity("Modaxa.Domain.Entities.RefreshToken", b =>
@@ -938,6 +975,17 @@ namespace Modaxa.Infrastructure.Persistence.Migrations
                     b.Navigation("Product");
 
                     b.Navigation("Store");
+                });
+
+            modelBuilder.Entity("Modaxa.Domain.Entities.PublishJob", b =>
+                {
+                    b.HasOne("Modaxa.Domain.Entities.ProductListing", "Listing")
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "ProductListingId", "ProductId", "StoreId")
+                        .HasPrincipalKey("WorkspaceId", "Id", "ProductId", "StoreId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                    b.Navigation("Listing");
                 });
 
             modelBuilder.Entity("Modaxa.Domain.Entities.RefreshToken", b =>
