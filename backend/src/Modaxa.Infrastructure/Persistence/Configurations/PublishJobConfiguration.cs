@@ -37,8 +37,14 @@ public sealed class PublishJobConfiguration : IEntityTypeConfiguration<PublishJo
         // Composite FK prevents linking a job to a listing from another tenant.
         builder.HasOne(x => x.Listing)
             .WithMany()
-            .HasForeignKey(x => new { x.WorkspaceId, x.ProductListingId })
-            .HasPrincipalKey(x => new { x.WorkspaceId, x.Id })
+            .HasForeignKey(x => new
+            {
+                x.WorkspaceId, x.ProductListingId, x.ProductId, x.StoreId
+            })
+            .HasPrincipalKey(x => new
+            {
+                x.WorkspaceId, x.Id, x.ProductId, x.StoreId
+            })
             .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasIndex(x => new
