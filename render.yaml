@@ -1,0 +1,28 @@
+services:
+  - type: web
+    name: modaxa-api-staging
+    runtime: docker
+    plan: starter
+    region: frankfurt
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health/live
+    envVars:
+      - key: ASPNETCORE_ENVIRONMENT
+        value: Staging
+      - key: ASPNETCORE_HTTP_PORTS
+        value: "10000"
+      - key: ConnectionStrings__DefaultConnection
+        sync: false
+      - key: Jwt__SecretKey
+        sync: false
+      - key: Jwt__Issuer
+        value: ModaxaCommerce.API
+      - key: Jwt__Audience
+        value: ModaxaCommerce.Client
+      - key: Security__DataProtectionKeyDirectory
+        value: /var/modaxa-keys
+    disk:
+      name: modaxa-keyring
+      mountPath: /var/modaxa-keys
+      sizeGB: 1
