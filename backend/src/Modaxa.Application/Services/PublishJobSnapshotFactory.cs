@@ -111,9 +111,17 @@ public static class PublishJobSnapshotFactory
         }
 
         var calculated = SHA256.HashData(Encoding.UTF8.GetBytes(json));
-        Span<byte> expected = stackalloc byte[32];
-        if (!Convert.TryFromHexString(sha256, expected, out var written) ||
-            written != 32 ||
+        byte[] expected;
+        try
+        {
+            expected = Convert.FromHexString(sha256);
+        }
+        catch (FormatException)
+        {
+            throw new BusinessRuleException("Publishing snapshot hash is invalid.");
+        }
+
+        if (expected.Length != calculated.Length ||
             !CryptographicOperations.FixedTimeEquals(calculated, expected))
         {
             throw new BusinessRuleException("Publishing snapshot has changed.");
