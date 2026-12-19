@@ -30,6 +30,8 @@ public sealed class PublishJobConfiguration : IEntityTypeConfiguration<PublishJo
         builder.Property(x => x.AttemptCount).IsRequired();
         builder.Property(x => x.LeaseId);
         builder.Property(x => x.LeaseExpiresAt);
+        builder.Property(x => x.RequestSnapshotJson).HasColumnType("nvarchar(max)");
+        builder.Property(x => x.RequestSnapshotHash).HasMaxLength(64);
         builder.Property(x => x.RemoteOperationId).HasMaxLength(150);
         builder.Property(x => x.RemoteProductId).HasMaxLength(150);
         builder.Property(x => x.LastErrorCode).HasMaxLength(100);

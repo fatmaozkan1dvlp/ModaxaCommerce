@@ -118,7 +118,12 @@ public sealed class PublishJobService(
                 Product = product,
                 Status = ProductListingStatus.Pending
             };
+        }
 
+        var snapshot = PublishJobSnapshotFactory.Capture(product, listing);
+
+        if (db.Entry(listing).State == EntityState.Detached)
+        {
             db.ProductListings.Add(listing);
         }
         else
@@ -137,6 +142,8 @@ public sealed class PublishJobService(
             Listing = listing,
             ClientRequestId = request.ClientRequestId,
             RequestedByUserId = userId,
+            RequestSnapshotJson = snapshot.Json,
+            RequestSnapshotHash = snapshot.Sha256,
             Status = PublishJobStatus.Queued,
             AttemptCount = 0
         };
