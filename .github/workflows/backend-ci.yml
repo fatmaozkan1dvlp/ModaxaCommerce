@@ -46,3 +46,12 @@ jobs:
           Jwt__Issuer: 'ModaxaCommerce.CI'
           Jwt__Audience: 'ModaxaCommerce.CI'
         run: dotnet ef migrations has-pending-model-changes --project src/Modaxa.Infrastructure --startup-project src/Modaxa.API --no-build
+
+  docker-build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build deployment Docker image
+        run: docker build -f Dockerfile -t modaxa-api:ci .
