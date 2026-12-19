@@ -29,7 +29,8 @@ public static class DependencyInjection
 {
     public static IServiceCollection AddInfrastructure(
         this IServiceCollection services,
-        IConfiguration configuration)
+        IConfiguration configuration,
+        Microsoft.Extensions.Hosting.IHostEnvironment environment)
     {
         // Database
         var connectionString =
@@ -43,23 +44,59 @@ public static class DependencyInjection
             options.UseSqlServer(connectionString);
         });
 
+        // Staging and production must persist keys across deployments.
+        // Production on Linux fails closed without PFX encryption at rest.
         var dataProtection = services.AddDataProtection()
             .SetApplicationName("ModaxaCommerce");
 
-        if (OperatingSystem.IsWindows())
+        var configuredKeys = configuration["Security:DataProtectionKeyDirectory"];
+        if (!string.IsNullOrWhiteSpace(configuredKeys))
         {
-            var keyDirectory = Path.Combine(
+            var directory = new DirectoryInfo(Path.GetFullPath(configuredKeys));
+            directory.Create();
+            dataProtection.PersistKeysToFileSystem(directory);
+
+            var certificatePath =
+                configuration["Security:DataProtectionCertificatePath"];
+            if (!string.IsNullOrWhiteSpace(certificatePath))
+            {
+                var password =
+                    configuration["Security:DataProtectionCertificatePassword"];
+                if (string.IsNullOrWhiteSpace(password))
+                    throw new InvalidOperationException(
+                        "Data Protection certificate password is missing.");
+
+                var certificate =
+                    System.Security.Cryptography.X509Certificates
+                        .X509CertificateLoader.LoadPkcs12FromFile(
+                            certificatePath, password);
+                dataProtection.ProtectKeysWithCertificate(certificate);
+            }
+            else if (OperatingSystem.IsWindows())
+            {
+                dataProtection.ProtectKeysWithDpapi();
+            }
+            else if (environment.IsProduction())
+            {
+                throw new InvalidOperationException(
+                    "Production requires Data Protection key encryption at rest.");
+            }
+        }
+        else if (OperatingSystem.IsWindows())
+        {
+            // Preserve original local Windows DPAPI behavior.
+            var keys = Path.Combine(
                 Environment.GetFolderPath(
                     Environment.SpecialFolder.LocalApplicationData),
-                "ModaxaCommerce",
-                "DataProtectionKeys");
-
-            Directory.CreateDirectory(keyDirectory);
-
-            dataProtection
-                .PersistKeysToFileSystem(
-                    new DirectoryInfo(keyDirectory))
-                .ProtectKeysWithDpapi();
+                "ModaxaCommerce", "DataProtectionKeys");
+            Directory.CreateDirectory(keys);
+            dataProtection.PersistKeysToFileSystem(
+                new DirectoryInfo(keys)).ProtectKeysWithDpapi();
+        }
+        else if (environment.IsProduction())
+        {
+            throw new InvalidOperationException(
+                "Production requires persistent Data Protection key storage.");
         }
 
         // ASP.NET Core Identity
