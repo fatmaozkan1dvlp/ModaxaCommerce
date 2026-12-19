@@ -29,6 +29,10 @@ public sealed class PublishJob : BaseEntity
     public DateTimeOffset? StartedAt { get; set; }
     public DateTimeOffset? FinishedAt { get; set; }
 
+    // Fixed at enqueue time. Consumers must not re-read mutable product data.
+    public string? RequestSnapshotJson { get; set; }
+    public string? RequestSnapshotHash { get; set; }
+
     public string? RemoteOperationId { get; set; }
     public string? RemoteProductId { get; set; }
     public string? LastErrorCode { get; set; }

@@ -499,6 +499,8 @@ namespace Modaxa.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("ProductId").HasColumnType("uniqueidentifier");
                     b.Property<Guid>("ProductListingId").HasColumnType("uniqueidentifier");
                     b.Property<Guid>("RequestedByUserId").HasColumnType("uniqueidentifier");
+                    b.Property<string>("RequestSnapshotJson").HasColumnType("nvarchar(max)");
+                    b.Property<string>("RequestSnapshotHash").HasMaxLength(64).HasColumnType("nvarchar(64)");
                     b.Property<string>("RemoteOperationId").HasMaxLength(150).HasColumnType("nvarchar(150)");
                     b.Property<string>("RemoteProductId").HasMaxLength(150).HasColumnType("nvarchar(150)");
                     b.Property<byte[]>("RowVersion").IsConcurrencyToken().IsRequired().ValueGeneratedOnAddOrUpdate().HasColumnType("rowversion");
