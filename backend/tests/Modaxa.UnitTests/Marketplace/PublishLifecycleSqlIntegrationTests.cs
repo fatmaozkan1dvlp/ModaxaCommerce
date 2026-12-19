@@ -102,8 +102,7 @@ public sealed class PublishLifecycleSqlIntegrationTests
             }
 
             var claims = await Task.WhenAll(Claim(), Claim());
-            Assert.Single(claims, c => c is not null);
-            var claimed = Assert.Single(claims.Where(x => x is not null));
+            var claimed = Assert.Single(claims, c => c is not null);
             Assert.Equal(jobId, claimed!.JobId);
 
             await using (var expireDb = NewDb(testConnectionString))
