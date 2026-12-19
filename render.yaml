@@ -2,8 +2,10 @@ services:
   - type: web
     name: modaxa-api-staging
     runtime: docker
-    plan: starter
+    plan: 0.5c-512mb
     region: frankfurt
+    branch: feature/staging-deployment-foundation
+    autoDeployTrigger: checksPass
     dockerfilePath: ./Dockerfile
     dockerContext: .
     healthCheckPath: /health/live
