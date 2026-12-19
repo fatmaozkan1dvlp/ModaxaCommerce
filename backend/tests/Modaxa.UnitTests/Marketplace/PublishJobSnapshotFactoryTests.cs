@@ -72,6 +72,43 @@ public sealed class PublishJobSnapshotFactoryTests
     }
 
     [Fact]
+    public void SnapshotFromDifferentListing_IsRejected()
+    {
+        var product = Product();
+        var listing = new ProductListing();
+        var snapshot = PublishJobSnapshotFactory.Capture(product, listing);
+        var job = new PublishJob
+        {
+            ProductId = product.Id,
+            ProductListingId = Guid.NewGuid(),
+            RequestSnapshotJson = snapshot.Json,
+            RequestSnapshotHash = snapshot.Sha256
+        };
+
+        Assert.Throws<BusinessRuleException>(() =>
+            PublishJobSnapshotFactory.VerifyForJob(job));
+    }
+
+    [Fact]
+    public void SnapshotForMatchingJob_CanBeRead()
+    {
+        var product = Product();
+        var listing = new ProductListing();
+        var snapshot = PublishJobSnapshotFactory.Capture(product, listing);
+        var job = new PublishJob
+        {
+            ProductId = product.Id,
+            ProductListingId = listing.Id,
+            RequestSnapshotJson = snapshot.Json,
+            RequestSnapshotHash = snapshot.Sha256
+        };
+
+        var request = PublishJobSnapshotFactory.VerifyForJob(job);
+        Assert.Equal(product.Id, request.ProductId);
+        Assert.Equal(listing.Id, request.ListingId);
+    }
+
+    [Fact]
     public void MissingSnapshot_IsRejected()
     {
         Assert.Throws<BusinessRuleException>(() =>

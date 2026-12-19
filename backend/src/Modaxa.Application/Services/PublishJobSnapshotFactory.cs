@@ -77,6 +77,29 @@ public static class PublishJobSnapshotFactory
         return new PublishJobSnapshot(json, hash);
     }
 
+    /// <summary>
+    /// Every worker must check that an intact snapshot belongs to the claimed
+    /// job; neither another listing nor another product may be substituted.
+    /// </summary>
+    public static MarketplaceCreateProductDto VerifyForJob(PublishJob job)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+        var product = VerifyAndRead(
+            job.RequestSnapshotJson ?? "",
+            job.RequestSnapshotHash ?? "");
+
+        if (product.ProductId != job.ProductId ||
+            product.ListingId != job.ProductListingId ||
+            job.ProductId == Guid.Empty ||
+            job.ProductListingId == Guid.Empty)
+        {
+            throw new BusinessRuleException(
+                "Publishing snapshot does not belong to this job.");
+        }
+
+        return product;
+    }
+
     public static MarketplaceCreateProductDto VerifyAndRead(
         string json, string sha256)
     {
