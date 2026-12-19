@@ -7,6 +7,8 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Modaxa.Application.Interfaces.Authentication;
 using Microsoft.IdentityModel.Tokens;
 using Modaxa.Infrastructure.Identity;
+using Modaxa.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
 
 
 var builder = WebApplication.CreateBuilder(args);
@@ -141,7 +143,8 @@ builder.Services.AddApplication();
 
 // Infrastructure
 builder.Services.AddInfrastructure(
-    builder.Configuration);
+    builder.Configuration,
+    builder.Environment);
 
 var app = builder.Build();
 
@@ -162,6 +165,26 @@ app.UseRateLimiter();
 app.UseAuthentication();
 
 app.UseAuthorization();
+
+// Liveness is intentionally independent of external services.
+app.MapGet("/health/live", () =>
+    Results.Ok(new { status = "alive" })).AllowAnonymous();
+
+// Readiness is separate and checks real SQL connectivity.
+app.MapGet("/health/ready", async (
+    AppDbContext db, CancellationToken cancellationToken) =>
+{
+    try
+    {
+        return await db.Database.CanConnectAsync(cancellationToken)
+            ? Results.Ok(new { status = "ready" })
+            : Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+    }
+    catch (Exception)
+    {
+        return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+    }
+}).AllowAnonymous();
 
 app.MapControllers();
 
