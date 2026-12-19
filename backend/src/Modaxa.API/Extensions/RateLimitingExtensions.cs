@@ -20,6 +20,8 @@ namespace Modaxa.API.Extensions
                 AddPolicy(options, "resend-confirmation", 3, 5);
                 AddPolicy(options, "refresh", 30, 1);
                 AddPolicy(options, "logout", 20, 1);
+                AddPolicy(options, "shopier-oauth-begin", 10, 5);
+                AddPolicy(options, "shopier-oauth-callback", 30, 5);
 
                 options.OnRejected = async (context, cancellationToken) =>
                 {
